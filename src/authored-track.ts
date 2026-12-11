@@ -132,6 +132,47 @@ export const DINING_CONTENT = validateAuthoredTrack(rawDiningTrack);
 export const DINING_TRACK = DINING_CONTENT.track;
 export const DEFAULT_TRACK = DINING_TRACK;
 
+export interface PlayableTrackMeta {
+  readonly id: "dining-table-run" | "workshop-bench";
+  readonly number: string;
+  readonly name: string;
+  readonly eyebrow: string;
+  readonly subtitle: string;
+  readonly meta: readonly [string, string];
+  readonly track: VersionedTrack;
+}
+
+export const PLAYABLE_TRACKS: readonly PlayableTrackMeta[] = Object.freeze([
+  Object.freeze({
+    id: "dining-table-run",
+    number: "01",
+    name: "Dining Table Run",
+    eyebrow: "The household circuit",
+    subtitle: "Miniature cars. Full-size rivalry.",
+    meta: Object.freeze(["Four lanes", "Sweeping bridge"] as const),
+    track: DINING_TRACK,
+  }),
+  Object.freeze({
+    id: "workshop-bench",
+    number: "02",
+    name: "Workshop Bench",
+    eyebrow: "The technical circuit",
+    subtitle: "Elevated flyover. Hazards on the deck.",
+    meta: Object.freeze(["Four lanes", "Flyover & clutter"] as const),
+    track: WORKSHOP_TRACK,
+  }),
+]);
+
+export type PlayableTrackId = PlayableTrackMeta["id"];
+
+export function isPlayableTrackId(value: unknown): value is PlayableTrackId {
+  return typeof value === "string" && PLAYABLE_TRACKS.some((entry) => entry.id === value);
+}
+
+export function trackById(id: PlayableTrackId): VersionedTrack {
+  return PLAYABLE_TRACKS.find((entry) => entry.id === id)!.track;
+}
+
 const AUTHORED_TRACKS = new Map([
   [WORKSHOP_TRACK.id, WORKSHOP_CONTENT],
   [DINING_TRACK.id, DINING_CONTENT],

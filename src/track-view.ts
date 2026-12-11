@@ -539,7 +539,7 @@ export function buildPickup(id: string): PickupView {
   group.name = `power-up:${id}`;
 
   const boost = new THREE.Group();
-  const boostMaterial = new THREE.MeshStandardMaterial({ color: 0xffb02e, emissive: 0xff7a10, emissiveIntensity: 0.7, roughness: 0.3 });
+  const boostMaterial = new THREE.MeshStandardMaterial({ color: 0xffb833, emissive: 0xff7f11, emissiveIntensity: 1.05, roughness: 0.22, metalness: 0.35 });
   for (let index = 0; index < 2; index += 1) {
     const chevron = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.34, 4), boostMaterial);
     chevron.rotation.x = Math.PI / 2;
@@ -547,39 +547,60 @@ export function buildPickup(id: string): PickupView {
     chevron.position.z = index * 0.3 - 0.15;
     boost.add(chevron);
   }
-
-  const shield = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.42, 0),
-    new THREE.MeshStandardMaterial({ color: 0x6fd6ff, emissive: 0x1d7fb8, emissiveIntensity: 0.6, roughness: 0.25, metalness: 0.3 }),
+  const boostRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.56, 0.035, 8, 22),
+    new THREE.MeshBasicMaterial({ color: 0xffcb5c, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending, depthWrite: false }),
   );
+  boostRing.rotation.x = Math.PI * 0.35;
+  boost.add(boostRing);
+
+  const shield = new THREE.Group();
+  const shieldCore = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.4, 0),
+    new THREE.MeshStandardMaterial({ color: 0x6fd8ff, emissive: 0x26a5e8, emissiveIntensity: 1.0, roughness: 0.2, metalness: 0.35 }),
+  );
+  const shieldGyro = new THREE.Mesh(
+    new THREE.TorusGeometry(0.56, 0.035, 8, 22),
+    new THREE.MeshBasicMaterial({ color: 0x80e8ff, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  shieldGyro.rotation.y = Math.PI * 0.25;
+  shield.add(shieldCore, shieldGyro);
 
   const hazard = new THREE.Group();
-  const hazardMaterial = new THREE.MeshStandardMaterial({ color: 0xe2503a, emissive: 0x7d1a0d, emissiveIntensity: 0.55, roughness: 0.4 });
+  const hazardMaterial = new THREE.MeshStandardMaterial({ color: 0xf0523c, emissive: 0xb82412, emissiveIntensity: 0.95, roughness: 0.32, metalness: 0.2 });
   const spike = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.62, 6), hazardMaterial);
   spike.position.y = 0.1;
   hazard.add(spike);
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.07, 6, 14), hazardMaterial);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 6, 16), hazardMaterial);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = -0.22;
   hazard.add(ring);
 
   const halo = new THREE.Mesh(
-    new THREE.RingGeometry(0.5, 0.62, 18),
-    new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.45, side: THREE.DoubleSide }),
+    new THREE.RingGeometry(0.38, 0.52, 22),
+    new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.48, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
   );
+  halo.name = "pickup-halo";
   halo.rotation.x = -Math.PI / 2;
-  halo.position.y = -0.5;
+  halo.position.y = -0.88;
 
-  group.add(boost, shield, hazard, halo);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.36, 0.44, 0.78, 14, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xfff0c2, transparent: true, opacity: 0.08, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  beam.name = "pickup-beam";
+  beam.position.y = -0.48;
+
+  group.add(boost, shield, hazard, halo, beam);
   return { group, shapes: { boost, shield, hazard } };
 }
 
-/** Spilled workshop debris: the telegraphed and active Hazard. */
+/** Spilled workshop debris: the telegraphed and active Hazard with pulsing ground radar ring. */
 export function buildHazard(): THREE.Group {
   const group = new THREE.Group();
   const spill = new THREE.Mesh(
     new THREE.CylinderGeometry(0.62, 0.72, 0.14, 12),
-    new THREE.MeshStandardMaterial({ color: 0x3a2f1c, roughness: 0.95, transparent: true }),
+    new THREE.MeshStandardMaterial({ color: 0x3a2f1c, roughness: 0.92, transparent: true }),
   );
   spill.name = "hazard-body";
   spill.position.y = 0.07;
@@ -587,13 +608,24 @@ export function buildHazard(): THREE.Group {
 
   const cone = new THREE.Mesh(
     new THREE.ConeGeometry(0.34, 0.68, 8),
-    new THREE.MeshStandardMaterial({ color: 0xf07022, emissive: 0x6b2606, emissiveIntensity: 0.4, roughness: 0.5, transparent: true }),
+    new THREE.MeshStandardMaterial({ color: 0xf46824, emissive: 0xc2380c, emissiveIntensity: 0.85, roughness: 0.42, transparent: true }),
   );
   cone.name = "hazard-marker";
   cone.position.y = 0.4;
   group.add(cone);
 
-  for (const child of group.children) child.castShadow = true;
+  const pulseRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.68, 0.84, 20),
+    new THREE.MeshBasicMaterial({ color: 0xff5a36, transparent: true, opacity: 0.75, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  pulseRing.name = "hazard-ring";
+  pulseRing.rotation.x = -Math.PI / 2;
+  pulseRing.position.y = 0.04;
+  group.add(pulseRing);
+
+  for (const child of group.children) {
+    if (child.name !== "hazard-ring") child.castShadow = true;
+  }
   return group;
 }
 
@@ -601,12 +633,19 @@ export function poseHazard(group: THREE.Group, track: Track, state: HazardState)
   poseOnTrack(group, track, state.progress, state.lane);
   const warning = state.phase === "warning";
   for (const child of group.children) {
+    if (child.name === "hazard-ring") {
+      const ringMat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial;
+      ringMat.color.setHex(warning ? 0xffc83d : 0xff4c30);
+      ringMat.opacity = warning ? 0.85 : 0.55;
+      child.scale.setScalar(warning ? 1.15 : 0.95);
+      continue;
+    }
     const material = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
-    material.opacity = warning ? 0.4 : 1;
+    material.opacity = warning ? 0.44 : 1;
     material.transparent = warning;
     material.wireframe = warning;
   }
-  group.scale.setScalar(warning ? 0.85 : 1);
+  group.scale.setScalar(warning ? 0.88 : 1);
 }
 
 /** Places any Track-anchored object flat on the banked, climbing surface. */

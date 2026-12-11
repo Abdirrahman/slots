@@ -1,6 +1,7 @@
 import { BOT_LOOKAHEAD_PROGRESS, BOT_REACTION_TICKS } from "./multiplayer-config";
 import {
   PROVISIONAL_CONTACT,
+  PROVISIONAL_DYNAMICS,
   automaticSpeedTarget,
   PROVISIONAL_DURATIONS,
   PROVISIONAL_POWER_UPS,
@@ -178,6 +179,11 @@ function scoreLane(state: RaceState, car: CarState, lane: LaneIndex, profile: Bo
     if (authored !== undefined && isAhead(state, car.progress, opportunity.progress ?? authored.progress, profile.lookaheadProgress)) score += profile.pickupWeight;
   }
   score += lineScore(state, car, lane, profile);
+  // In modern rules, Normal and Hard bots intentionally pull out of a charged draft to trigger Slingshot.
+  if (state.configuration.rules !== undefined && profile.lineWeight > 0 && lane !== car.lane
+    && (car.draftCharge ?? 0) >= PROVISIONAL_DYNAMICS.slingshotThreshold + 0.15) {
+    score += profile.defendsLane ? 18 : 11;
+  }
   // Defending is worth about what the racing line is worth, never enough to sit in front of
   // an obstacle or to give up a pickup the Bot was already going to take.
   if (profile.defendsLane && lane === car.lane && isDefending(state, car)) score += DEFEND_BONUS;

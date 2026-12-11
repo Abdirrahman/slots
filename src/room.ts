@@ -24,6 +24,7 @@ import {
   PROVISIONAL_CAR_PROFILE,
   raceCarProfile,
   advanceRace,
+  applyLaunchBoosts,
   createRace,
   finishRaceWithDnfs,
   type CarInput,
@@ -132,6 +133,7 @@ interface RaceSeatControl {
   pendingShield: boolean;
   pendingMine: boolean;
   pendingBarge: boolean;
+  countdownRevTicks: number;
   lastSequence: number;
   lastInputServerTick: number;
   takeoverPending: boolean;
@@ -428,11 +430,42 @@ export class Room {
     let events: readonly RaceEvent[] = [];
 
     if (this.phaseValue === "countdown") {
+      if (this.configurationValue.rules !== undefined) {
+        for (const control of this.controls.values()) {
+          if (control.controller !== "human") continue;
+          if (control.throttle > 0.5) control.countdownRevTicks += 1;
+          else control.countdownRevTicks = Math.max(0, control.countdownRevTicks - 1);
+        }
+      }
       this.countdownRemaining = Math.max(0, this.countdownRemaining! - 1);
       if (this.countdownRemaining === 0) {
         this.phaseValue = "racing";
         this.countdownRemaining = null;
-        for (const control of this.controls.values()) control.lastInputServerTick = this.serverTick;
+        if (this.configurationValue.rules !== undefined && this.raceValue !== null && this.raceIdValue !== null) {
+          const launches: Record<string, "good" | "perfect"> = {};
+          for (const id of this.participants) {
+            const control = this.controls.get(id);
+            if (control === undefined || control.controller !== "human" || control.throttle <= 0.5) continue;
+            if (control.countdownRevTicks >= 5 && control.countdownRevTicks <= 24) launches[id] = "perfect";
+            else if ((control.countdownRevTicks >= 2 && control.countdownRevTicks < 5)
+              || (control.countdownRevTicks > 24 && control.countdownRevTicks <= 38)) launches[id] = "good";
+          }
+          if (this.soloConfigurationValue !== null && this.soloConfigurationValue.botDifficulty !== "easy") {
+            const hard = this.soloConfigurationValue.botDifficulty === "hard";
+            for (const bot of this.configuredBots) {
+              const roll = hashRaceId(`${this.raceIdValue}:${bot.id}`) % 100;
+              if (hard && roll < 30) launches[bot.id] = "perfect";
+              else if ((hard && roll < 75) || (!hard && roll < 40)) launches[bot.id] = "good";
+            }
+          }
+          const launched = applyLaunchBoosts(this.raceValue, launches);
+          this.raceValue = launched.state;
+          events = launched.events;
+        }
+        for (const control of this.controls.values()) {
+          control.lastInputServerTick = this.serverTick;
+          control.countdownRevTicks = 0;
+        }
       }
       this.version += 1;
     } else if (this.phaseValue === "racing") {
@@ -643,7 +676,8 @@ export class Room {
 
 function newControl(serverTick: number): RaceSeatControl {
   return { controller: "human", pendingLaneChange: undefined, bufferedLaneChange: undefined,
-    bufferedLaneChangeTick: 0, pendingBoost: false, throttle: 0, brake: false, pendingShield: false, pendingMine: false, pendingBarge: false, lastSequence: -1,
+    bufferedLaneChangeTick: 0, pendingBoost: false, throttle: 0, brake: false, pendingShield: false, pendingMine: false, pendingBarge: false,
+    countdownRevTicks: 0, lastSequence: -1,
     lastInputServerTick: serverTick, takeoverPending: false, reclaimPending: false,
     reclaimCheckpointId: null, reclaimReady: false, bestTimeEligible: true };
 }
@@ -669,6 +703,7 @@ function clearControl(control: RaceSeatControl): void {
   control.pendingBoost = false;
   control.throttle = 0; control.brake = false;
   control.pendingShield = false; control.pendingMine = false; control.pendingBarge = false;
+  control.countdownRevTicks = 0;
 }
 
 function defaultToken(): string {

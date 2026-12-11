@@ -1,7 +1,7 @@
 import type { RaceEvent } from "./race";
 
-export type AudioCue = "checkpoint" | "lap" | "finish" | "collision" | "blocked" | "crash" | "respawn" | "ghost-end" | "pickup" | "shield" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning";
-export type VisualEffect = "ring" | "banner" | "bump" | "lane-return" | "sparks" | "respawn" | "ghost-clear" | "pickup" | "shield-pop" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning";
+export type AudioCue = "checkpoint" | "lap" | "finish" | "collision" | "blocked" | "crash" | "respawn" | "ghost-end" | "pickup" | "shield" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning" | "slingshot" | "apex-exit" | "launch-boost" | "shield-deflect";
+export type VisualEffect = "ring" | "banner" | "bump" | "lane-return" | "sparks" | "respawn" | "ghost-clear" | "pickup" | "shield-pop" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning" | "slingshot" | "apex-exit" | "launch-boost" | "shield-deflect";
 
 export interface EventFeedback {
   readonly eventId: string;
@@ -58,6 +58,10 @@ export function feedbackForEvent(identified: IdentifiedRaceEvent, reducedMotion:
       case "hazard_removed": return ["Hazard expired", "hazard-expire", "hazard-expire", 0, event.hazardId] as const;
       case "boost_activated": return [`Boost spent, ${event.chargesRemaining} left`, "boost", "boost", 0.18, event.carId] as const;
       case "deslot_warning": return ["Carrying too much speed", "deslot-warning", "deslot-warning", 0.06, event.carId] as const;
+      case "slingshot_activated": return ["Slipstream slingshot!", "slingshot", "slingshot", 0.14, event.carId] as const;
+      case "apex_exit": return [event.bonusBoost ? `Apex flow ×${event.streak} · +1 Boost!` : `Clean apex exit ×${event.streak}!`, "apex-exit", "apex-exit", 0.1, event.carId] as const;
+      case "launch_boost": return [event.quality === "perfect" ? "Perfect launch!" : "Good launch!", "launch-boost", "launch-boost", event.quality === "perfect" ? 0.18 : 0.1, event.carId] as const;
+      case "shield_deflect": return ["Perfect shield deflect!", "shield-deflect", "shield-deflect", 0.16, event.carId] as const;
     }
   })();
   return {

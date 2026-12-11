@@ -1,26 +1,38 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
-/** The room is an afternoon miniature race meet: warm timber, cool racing plastic. */
+export type LightingMood = "golden" | "sunset" | "night";
+
+export interface SceneAtmosphereController {
+  update(elapsedSeconds: number, reducedMotion: boolean): void;
+  setMood(mood: LightingMood): void;
+  headlightStrength(): number;
+  bloomStrength(): number;
+  bloomThreshold(): number;
+}
+
+/** The room is an afternoon miniature race meet: warm timber, cool racing plastic, volumetric sunbeams, and live lighting moods. */
 export function enhanceDiningScene(
   scene: THREE.Scene,
   map: THREE.Group,
   renderer: THREE.WebGLRenderer,
-): { update(elapsedSeconds: number, reducedMotion: boolean): void } {
-  scene.background = new THREE.Color(0xc3c6bc);
-  scene.fog = new THREE.Fog(0xc3c6bc, 105, 215);
-  renderer.toneMappingExposure = 0.98;
+  initialMood: LightingMood = "golden",
+): SceneAtmosphereController {
+  scene.background = new THREE.Color(0xc5c6b9);
+  scene.fog = new THREE.Fog(0xc5c6b9, 108, 220);
+  renderer.toneMappingExposure = 1.02;
 
   const environment = new RoomEnvironment();
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(environment, 0.035).texture;
-  scene.environmentIntensity = 0.42;
+  scene.environmentIntensity = 0.52;
   environment.dispose();
   pmrem.dispose();
 
-  scene.add(new THREE.HemisphereLight(0xc4ddf2, 0x75503a, 0.82));
-  const sun = new THREE.DirectionalLight(0xffe3b7, 2.4);
-  sun.position.set(-38, 64, 32);
+  const hemi = new THREE.HemisphereLight(0xc8e1f5, 0x7a543c, 0.86);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffdfb0, 2.75);
+  sun.position.set(-38, 62, 34);
   sun.target.position.set(3, 0, -8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -29,45 +41,280 @@ export function enhanceDiningScene(
   sun.shadow.normalBias = 0.055;
   sun.shadow.radius = 3;
   scene.add(sun, sun.target);
-  const windowFill = new THREE.DirectionalLight(0xc2e4ff, 0.45);
+
+  const windowFill = new THREE.DirectionalLight(0xb6deff, 0.52);
   windowFill.position.set(-28, 27, 42);
   windowFill.target.position.set(-15, 0, 0);
   scene.add(windowFill, windowFill.target);
-  const roomBounce = new THREE.DirectionalLight(0xffe4cc, 0.32);
+
+  const roomBounce = new THREE.DirectionalLight(0xffe1c2, 0.36);
   roomBounce.position.set(45, 20, -35);
   scene.add(roomBounce);
-  const lamp = new THREE.PointLight(0xffb963, 90, 40, 2);
+
+  const lamp = new THREE.PointLight(0xffb963, 95, 55, 1.8);
   lamp.position.set(20, 26.9, 16);
   scene.add(lamp);
 
-  dressMaterials(map, Math.min(renderer.capabilities.getMaxAnisotropy(), 8));
+  // Warm under-table tunnel + west-wall accent lights so Night GP has cozy interior depth
+  const underTableA = new THREE.PointLight(0xffb562, 18, 42, 1.7);
+  underTableA.position.set(-8, 6.2, 23);
+  const underTableB = new THREE.PointLight(0x6bd4ff, 12, 38, 1.7);
+  underTableB.position.set(28, 8.2, 14);
+  const westWarm = new THREE.PointLight(0xffb86c, 0, 75, 1.5);
+  westWarm.position.set(-34, 15, 6);
+  scene.add(underTableA, underTableB, westWarm);
+
+  const dressed = dressMaterials(map, Math.min(renderer.capabilities.getMaxAnisotropy(), 8));
 
   const dressing = new THREE.Group();
   dressing.name = "dining-race-atmosphere";
   map.add(dressing);
   addRoomBackdrop(dressing);
-  addWindow(dressing);
+  const windowParts = addWindow(dressing);
+  const shafts = addVolumetricShafts(dressing);
   addRug(dressing);
   addContactShadows(dressing);
   addRoomPoster(dressing);
   addPitKit(dressing);
   addTrackSigns(dressing);
+  const gantryStrip = addGantryAccent(dressing);
   const flags = addFlags(dressing);
   const dust = addDust(dressing);
 
+  let currentMood: LightingMood = initialMood;
+  let headlightLevel = 0.2;
+  let bloomLevel = 0.14;
+  let bloomCut = 1.78;
+
+  function applyMood(mood: LightingMood): void {
+    currentMood = mood;
+    if (mood === "golden") {
+      scene.background = new THREE.Color(0xc8c7b8);
+      scene.fog = new THREE.Fog(0xc8c7b8, 108, 222);
+      renderer.toneMappingExposure = 1.02;
+      scene.environmentIntensity = 0.52;
+      hemi.color.setHex(0xcbe2f6); hemi.groundColor.setHex(0x7c553b); hemi.intensity = 0.88;
+      sun.color.setHex(0xffddb0); sun.intensity = 2.65; sun.position.set(-38, 62, 34);
+      windowFill.color.setHex(0xb8e0ff); windowFill.intensity = 0.52;
+      roomBounce.color.setHex(0xffe1c2); roomBounce.intensity = 0.36;
+      lamp.color.setHex(0xffb963); lamp.intensity = 95;
+      underTableA.intensity = 20; underTableB.intensity = 10; westWarm.intensity = 0;
+      windowParts.viewMat.map = windowParts.skies.golden;
+      windowParts.poolMat.opacity = 1.0;
+      shafts.setIntensity(0.22, 0xffe4ad);
+      gantryStrip.emissiveIntensity = 0.75;
+      for (const mat of dressed.copperMaterials) {
+        mat.emissive.setHex(0x4a290b);
+        mat.emissiveIntensity = 0.1;
+      }
+      headlightLevel = 0.18;
+      bloomLevel = 0.14;
+      bloomCut = 1.82;
+    } else if (mood === "sunset") {
+      scene.background = new THREE.Color(0x52394a);
+      scene.fog = new THREE.Fog(0x52394a, 94, 200);
+      renderer.toneMappingExposure = 1.05;
+      scene.environmentIntensity = 0.42;
+      hemi.color.setHex(0xf0a68b); hemi.groundColor.setHex(0x452b34); hemi.intensity = 0.72;
+      sun.color.setHex(0xff8e47); sun.intensity = 2.9; sun.position.set(-48, 34, 42);
+      windowFill.color.setHex(0xff9c68); windowFill.intensity = 0.7;
+      roomBounce.color.setHex(0x8864a8); roomBounce.intensity = 0.45;
+      lamp.color.setHex(0xffb454); lamp.intensity = 260;
+      underTableA.intensity = 65; underTableB.intensity = 32; westWarm.intensity = 45;
+      windowParts.viewMat.map = windowParts.skies.sunset;
+      windowParts.poolMat.opacity = 1.2;
+      shafts.setIntensity(0.32, 0xffa459);
+      gantryStrip.emissiveIntensity = 1.65;
+      for (const mat of dressed.copperMaterials) {
+        mat.emissive.setHex(0x8a4712);
+        mat.emissiveIntensity = 0.3;
+      }
+      headlightLevel = 0.62;
+      bloomLevel = 0.22;
+      bloomCut = 1.6;
+    } else {
+      scene.background = new THREE.Color(0x0c1729);
+      scene.fog = new THREE.Fog(0x0c1729, 86, 195);
+      renderer.toneMappingExposure = 1.1;
+      scene.environmentIntensity = 0.28;
+      hemi.color.setHex(0x507fc0); hemi.groundColor.setHex(0x1f283c); hemi.intensity = 0.62;
+      sun.color.setHex(0x7caeff); sun.intensity = 0.9; sun.position.set(-40, 56, 36);
+      windowFill.color.setHex(0x5a94f0); windowFill.intensity = 0.65;
+      roomBounce.color.setHex(0x314e78); roomBounce.intensity = 0.4;
+      lamp.color.setHex(0xffbe68); lamp.intensity = 520;
+      underTableA.intensity = 135; underTableB.intensity = 72; westWarm.intensity = 160;
+      windowParts.viewMat.map = windowParts.skies.night;
+      windowParts.poolMat.opacity = 0.35;
+      shafts.setIntensity(0.16, 0x7db3ff);
+      gantryStrip.emissiveIntensity = 2.6;
+      for (const mat of dressed.copperMaterials) {
+        mat.emissive.setHex(0xff9b38);
+        mat.emissiveIntensity = 0.65;
+      }
+      headlightLevel = 0.95;
+      bloomLevel = 0.3;
+      bloomCut = 1.35;
+    }
+    windowParts.viewMat.needsUpdate = true;
+  }
+
+  applyMood(initialMood);
+
   return {
+    setMood(mood) {
+      if (mood !== currentMood) applyMood(mood);
+    },
+    headlightStrength() { return headlightLevel; },
+    bloomStrength() { return bloomLevel; },
+    bloomThreshold() { return bloomCut; },
     update(elapsedSeconds, reducedMotion) {
       flags.forEach((flag, index) => {
-        flag.rotation.y = -0.12 + (reducedMotion ? 0 : Math.sin(elapsedSeconds * 1.35 + index * 1.7) * 0.07);
+        flag.rotation.y = -0.12 + (reducedMotion ? 0 : Math.sin(elapsedSeconds * 1.45 + index * 1.7) * 0.08);
       });
+      shafts.update(elapsedSeconds, reducedMotion);
       if (reducedMotion) return;
       const positions = dust.geometry.getAttribute("position");
       for (let index = 0; index < dust.seeds.length; index += 1) {
         const seed = dust.seeds[index]!;
         positions.setXYZ(index,
-          seed.x + Math.sin(elapsedSeconds * 0.18 + index) * 0.5,
-          2 + ((seed.y + elapsedSeconds * 0.09) % 24),
-          seed.z + Math.cos(elapsedSeconds * 0.15 + index * 0.7) * 0.35,
+          seed.x + Math.sin(elapsedSeconds * 0.22 + index) * 0.55,
+          2 + ((seed.y + elapsedSeconds * 0.11) % 24),
+          seed.z + Math.cos(elapsedSeconds * 0.18 + index * 0.7) * 0.38,
+        );
+      }
+      positions.needsUpdate = true;
+    },
+  };
+}
+
+/** Adds RoomEnvironment PBR reflections, volumetric lamp cone, dust motes, and mood switching to Workshop Bench. */
+export function enhanceWorkshopScene(
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer,
+  initialMood: LightingMood = "golden",
+): SceneAtmosphereController {
+  const environment = new RoomEnvironment();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(environment, 0.04).texture;
+  scene.environmentIntensity = 0.48;
+  environment.dispose();
+  pmrem.dispose();
+
+  const overlay = new THREE.Group();
+  overlay.name = "workshop-atmosphere-overlay";
+  scene.add(overlay);
+
+  // Volumetric clamp-lamp cone above the bench
+  const coneMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: { color: { value: new THREE.Color(0xffd28a) }, opacity: { value: 0.14 } },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        vUv = uv;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vView = normalize(-mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      uniform float opacity;
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      void main() {
+        float edge = pow(abs(dot(vNormal, vView)), 1.5);
+        float vertical = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
+        gl_FragColor = vec4(color, edge * vertical * opacity);
+      }`,
+  });
+  const cone = new THREE.Mesh(new THREE.ConeGeometry(16, 28, 24, 1, true), coneMat);
+  cone.position.set(-22, 13.5, -10);
+  cone.rotation.set(0.32, 0, 0.28);
+  overlay.add(cone);
+
+  // Floating workshop dust motes
+  const dust = addDust(overlay);
+
+  const lights: { hemi?: THREE.HemisphereLight; dir?: THREE.DirectionalLight; spot?: THREE.SpotLight; points: THREE.PointLight[] } = { points: [] };
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.HemisphereLight && lights.hemi === undefined) lights.hemi = obj;
+    else if (obj instanceof THREE.DirectionalLight && lights.dir === undefined) lights.dir = obj;
+    else if (obj instanceof THREE.SpotLight && lights.spot === undefined) lights.spot = obj;
+    else if (obj instanceof THREE.PointLight) lights.points.push(obj);
+  });
+
+  let currentMood: LightingMood = initialMood;
+  let headlightLevel = 0.32;
+  let bloomLevel = 0.16;
+  let bloomCut = 1.85;
+
+  function applyMood(mood: LightingMood): void {
+    currentMood = mood;
+    if (mood === "golden") {
+      scene.background = new THREE.Color(0x28323e);
+      scene.fog = new THREE.Fog(0x28323e, 64, 175);
+      renderer.toneMappingExposure = 1.02;
+      scene.environmentIntensity = 0.48;
+      if (lights.hemi) { lights.hemi.color.setHex(0xb4cce4); lights.hemi.intensity = 1.1; }
+      if (lights.dir) { lights.dir.color.setHex(0xffe6be); lights.dir.intensity = 2.9; }
+      if (lights.spot) { lights.spot.color.setHex(0xffcf86); lights.spot.intensity = 820; }
+      coneMat.uniforms.color!.value.setHex(0xffd28a);
+      coneMat.uniforms.opacity!.value = 0.12;
+      headlightLevel = 0.28;
+      bloomLevel = 0.15;
+      bloomCut = 1.9;
+    } else if (mood === "sunset") {
+      scene.background = new THREE.Color(0x2f1f2b);
+      scene.fog = new THREE.Fog(0x2f1f2b, 58, 165);
+      renderer.toneMappingExposure = 1.04;
+      scene.environmentIntensity = 0.4;
+      if (lights.hemi) { lights.hemi.color.setHex(0xf2a886); lights.hemi.intensity = 0.86; }
+      if (lights.dir) { lights.dir.color.setHex(0xff8c42); lights.dir.intensity = 2.85; }
+      if (lights.spot) { lights.spot.color.setHex(0xffb75c); lights.spot.intensity = 980; }
+      coneMat.uniforms.color!.value.setHex(0xffa954);
+      coneMat.uniforms.opacity!.value = 0.18;
+      headlightLevel = 0.62;
+      bloomLevel = 0.2;
+      bloomCut = 1.65;
+    } else {
+      scene.background = new THREE.Color(0x0b1220);
+      scene.fog = new THREE.Fog(0x0b1220, 52, 155);
+      renderer.toneMappingExposure = 1.1;
+      scene.environmentIntensity = 0.26;
+      if (lights.hemi) { lights.hemi.color.setHex(0x4b74b0); lights.hemi.intensity = 0.58; }
+      if (lights.dir) { lights.dir.color.setHex(0x6fa6ff); lights.dir.intensity = 0.95; }
+      if (lights.spot) { lights.spot.color.setHex(0xffc978); lights.spot.intensity = 1_450; }
+      coneMat.uniforms.color!.value.setHex(0xffd27a);
+      coneMat.uniforms.opacity!.value = 0.22;
+      headlightLevel = 0.95;
+      bloomLevel = 0.28;
+      bloomCut = 1.38;
+    }
+  }
+
+  applyMood(initialMood);
+
+  return {
+    setMood(mood) { if (mood !== currentMood) applyMood(mood); },
+    headlightStrength() { return headlightLevel; },
+    bloomStrength() { return bloomLevel; },
+    bloomThreshold() { return bloomCut; },
+    update(elapsedSeconds, reducedMotion) {
+      if (reducedMotion) return;
+      const positions = dust.geometry.getAttribute("position");
+      for (let index = 0; index < dust.seeds.length; index += 1) {
+        const seed = dust.seeds[index]!;
+        positions.setXYZ(index,
+          seed.x + Math.sin(elapsedSeconds * 0.2 + index) * 0.5,
+          2 + ((seed.y + elapsedSeconds * 0.09) % 22),
+          seed.z + Math.cos(elapsedSeconds * 0.16 + index * 0.7) * 0.35,
         );
       }
       positions.needsUpdate = true;
@@ -97,15 +344,15 @@ function paintedTexture(
   return texture;
 }
 
-function dressMaterials(map: THREE.Group, anisotropy: number): void {
+function dressMaterials(map: THREE.Group, anisotropy: number): { copperMaterials: THREE.MeshStandardMaterial[] } {
   const rng = random();
   const grain = paintedTexture(512, 128, (ctx) => {
     ctx.fillStyle = "#e6dcc9";
     ctx.fillRect(0, 0, 512, 128);
-    for (let line = 0; line < 200; line += 1) {
+    for (let line = 0; line < 220; line += 1) {
       const y = rng() * 128;
-      ctx.strokeStyle = `rgba(86,53,28,${0.02 + rng() * 0.11})`;
-      ctx.lineWidth = 0.3 + rng() * 1.1;
+      ctx.strokeStyle = `rgba(86,53,28,${0.025 + rng() * 0.12})`;
+      ctx.lineWidth = 0.35 + rng() * 1.15;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.bezierCurveTo(170, y + rng() * 7 - 3.5, 320, y + rng() * 7 - 3.5, 512, y);
@@ -121,9 +368,9 @@ function dressMaterials(map: THREE.Group, anisotropy: number): void {
   const plastic = paintedTexture(128, 128, (ctx) => {
     ctx.fillStyle = "#dedfe0";
     ctx.fillRect(0, 0, 128, 128);
-    for (let speck = 0; speck < 4200; speck += 1) {
-      ctx.fillStyle = rng() > 0.5 ? "#c2c6c8" : "#f0f0ed";
-      ctx.fillRect(rng() * 128, rng() * 128, 0.7, 0.7);
+    for (let speck = 0; speck < 4800; speck += 1) {
+      ctx.fillStyle = rng() > 0.5 ? "#bec3c7" : "#f2f2ef";
+      ctx.fillRect(rng() * 128, rng() * 128, 0.75, 0.75);
     }
   });
   const weave = paintedTexture(64, 64, (ctx) => {
@@ -141,10 +388,10 @@ function dressMaterials(map: THREE.Group, anisotropy: number): void {
     texture.anisotropy = anisotropy;
   }
   const treated = new Set<THREE.Material>();
+  const copperMaterials: THREE.MeshStandardMaterial[] = [];
   map.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     object.receiveShadow = true;
-    // The window and cutaway wall are a painted backdrop; they must not block the key light.
     object.castShadow = !/floor|wall|window-blue-sky|road-panel-seams|pinstripe|copper|kerbs/.test(object.name);
     const wood = /oak|walnut/.test(object.material instanceof THREE.Material ? object.material.name : object.name)
       || /floor-planks|dining-table|dining-chair/.test(object.name);
@@ -155,39 +402,43 @@ function dressMaterials(map: THREE.Group, anisotropy: number): void {
       if (!(material instanceof THREE.MeshStandardMaterial) || treated.has(material)) continue;
       treated.add(material);
       if (/oak|walnut/.test(material.name)) {
-        material.color.multiplyScalar(0.85);
+        material.color.multiplyScalar(0.86);
         material.map = grain;
         material.bumpMap = grain;
-        material.bumpScale = 0.018;
-        material.roughness = material.name.includes("walnut") ? 0.38 : 0.66;
+        material.bumpScale = 0.022;
+        material.roughness = material.name.includes("walnut") ? 0.32 : 0.56;
+        material.envMapIntensity = 1.1;
       } else if (material.name === "dining-asphalt") {
-        material.color.set(0x313b43);
+        material.color.set(0x2c3640);
         material.map = plastic;
         material.bumpMap = plastic;
-        material.bumpScale = 0.012;
-        material.roughness = 0.64;
-        material.metalness = 0.08;
+        material.bumpScale = 0.015;
+        material.roughness = 0.54;
+        material.metalness = 0.12;
+        material.envMapIntensity = 1.05;
       } else if (/cloth|teal/.test(material.name)) {
         material.map = weave;
         material.roughness = 0.94;
       } else if (/copper|brass/.test(material.name)) {
-        material.roughness = 0.27;
-        material.metalness = 0.9;
-      } else if (/blue|edge/.test(material.name)) {
-        material.roughness = 0.32;
-        material.metalness = 0.08;
-      } else if (material.name === "dining-ceramic") {
         material.roughness = 0.22;
+        material.metalness = 0.92;
+        material.envMapIntensity = 1.45;
+        copperMaterials.push(material);
+      } else if (/blue|edge/.test(material.name)) {
+        material.roughness = 0.28;
+        material.metalness = 0.1;
+      } else if (material.name === "dining-ceramic") {
+        material.roughness = 0.18;
       } else if (material.name === "dining-sage") {
-        material.roughness = 1;
-        material.color.set(0x799087);
+        material.roughness = 0.95;
+        material.color.set(0x738c84);
       }
       material.needsUpdate = true;
     }
   });
+  return { copperMaterials };
 }
 
-/** Existing Blender meshes have no UVs; planar face projection keeps their authored geometry. */
 function projectTextureCoordinates(geometry: THREE.BufferGeometry, width: number, height: number): void {
   const position = geometry.getAttribute("position");
   const normal = geometry.getAttribute("normal");
@@ -206,12 +457,12 @@ function addRoomBackdrop(group: THREE.Group): void {
   const wallTexture = paintedTexture(1024, 256, (ctx) => {
     ctx.fillStyle = "#d9d1bd";
     ctx.fillRect(0, 0, 1024, 256);
-    ctx.fillStyle = "#99a69b";
+    ctx.fillStyle = "#94a397";
     ctx.fillRect(0, 204, 1024, 52);
     ctx.fillStyle = "#e8dfca";
     ctx.fillRect(0, 201, 1024, 5);
     ctx.fillRect(0, 247, 1024, 9);
-    ctx.strokeStyle = "rgba(61,79,70,0.16)";
+    ctx.strokeStyle = "rgba(61,79,70,0.18)";
     ctx.lineWidth = 2;
     for (let x = 32; x < 1024; x += 128) ctx.strokeRect(x, 213, 102, 25);
     const rng = random(42);
@@ -220,8 +471,7 @@ function addRoomBackdrop(group: THREE.Group): void {
       ctx.fillRect(rng() * 1024, rng() * 256, 1, 1);
     }
   });
-  const wall = new THREE.MeshStandardMaterial({ map: wallTexture, roughness: 1 });
-  // Front faces close the room from the driving camera; exterior overview cameras keep the cutaway.
+  const wall = new THREE.MeshStandardMaterial({ map: wallTexture, roughness: 0.96 });
   const south = new THREE.Mesh(new THREE.PlaneGeometry(128, 32), wall);
   south.position.set(0, 16, -43.65);
   const east = new THREE.Mesh(new THREE.PlaneGeometry(87, 32), wall);
@@ -231,7 +481,7 @@ function addRoomBackdrop(group: THREE.Group): void {
   east.receiveShadow = true;
   group.add(south, east);
 
-  const wood = new THREE.MeshStandardMaterial({ color: 0x644330, roughness: 0.67 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x644330, roughness: 0.62 });
   const shelfParts: [number, number, number, number, number, number][] = [
     [55, 9, -40.4, 12, 18, 0.5], [48.8, 9, -39.3, 0.45, 18, 2.7], [61.2, 9, -39.3, 0.45, 18, 2.7],
     ...[0.3, 4.6, 8.8, 13.1, 17.8].map((y): [number, number, number, number, number, number] => [55, y, -39.3, 12.8, 0.38, 2.9]),
@@ -263,26 +513,41 @@ function addRoomBackdrop(group: THREE.Group): void {
   group.add(shelves, books);
 }
 
-function addWindow(group: THREE.Group): void {
-  const sky = paintedTexture(1024, 512, (ctx) => {
+function paintSky(stops: readonly [number, string][], hillA: string, hillB: string, stars = false): THREE.CanvasTexture {
+  return paintedTexture(1024, 512, (ctx) => {
     const gradient = ctx.createLinearGradient(0, 0, 0, 512);
-    gradient.addColorStop(0, "#70b4ce");
-    gradient.addColorStop(0.7, "#d4e3dc");
-    gradient.addColorStop(1, "#f2e3b3");
+    for (const [at, color] of stops) gradient.addColorStop(at, color);
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, 1024, 512);
-    const haze = ctx.createRadialGradient(220, 125, 20, 220, 125, 370);
-    haze.addColorStop(0, "rgba(255,250,225,0.8)");
-    haze.addColorStop(1, "rgba(255,250,225,0)");
-    ctx.fillStyle = haze;
-    ctx.fillRect(0, 0, 1024, 512);
-    ctx.fillStyle = "rgba(255,255,242,0.45)";
-    for (const [x, y, w] of [[520, 93, 220], [880, 210, 270], [230, 265, 200]]) {
-      ctx.beginPath();
-      ctx.ellipse(x!, y!, w!, 19, -0.04, 0, Math.PI * 2);
-      ctx.fill();
+    if (stars) {
+      const rng = random(77);
+      for (let s = 0; s < 140; s++) {
+        ctx.fillStyle = `rgba(235,244,255,${0.25 + rng() * 0.7})`;
+        const r = 1 + rng() * 1.6;
+        ctx.beginPath();
+        ctx.arc(rng() * 1024, rng() * 320, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const moon = ctx.createRadialGradient(230, 118, 12, 230, 118, 130);
+      moon.addColorStop(0, "rgba(230,242,255,0.95)");
+      moon.addColorStop(0.25, "rgba(180,214,255,0.45)");
+      moon.addColorStop(1, "rgba(130,175,255,0)");
+      ctx.fillStyle = moon;
+      ctx.fillRect(0, 0, 1024, 512);
+    } else {
+      const haze = ctx.createRadialGradient(220, 140, 20, 220, 140, 390);
+      haze.addColorStop(0, "rgba(255,244,208,0.88)");
+      haze.addColorStop(1, "rgba(255,244,208,0)");
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, 0, 1024, 512);
+      ctx.fillStyle = "rgba(255,250,235,0.45)";
+      for (const [x, y, w] of [[520, 93, 220], [880, 210, 270], [230, 265, 200]]) {
+        ctx.beginPath();
+        ctx.ellipse(x!, y!, w!, 19, -0.04, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
-    ctx.fillStyle = "#92ad8d";
+    ctx.fillStyle = hillA;
     ctx.beginPath();
     ctx.moveTo(0, 420);
     ctx.bezierCurveTo(230, 365, 370, 450, 600, 388);
@@ -290,7 +555,7 @@ function addWindow(group: THREE.Group): void {
     ctx.lineTo(1024, 512);
     ctx.lineTo(0, 512);
     ctx.fill();
-    ctx.fillStyle = "#6e997e";
+    ctx.fillStyle = hillB;
     ctx.beginPath();
     ctx.moveTo(0, 467);
     ctx.bezierCurveTo(290, 418, 440, 483, 690, 438);
@@ -299,7 +564,16 @@ function addWindow(group: THREE.Group): void {
     ctx.lineTo(0, 512);
     ctx.fill();
   });
-  const view = new THREE.Mesh(new THREE.PlaneGeometry(26, 16), new THREE.MeshBasicMaterial({ map: sky }));
+}
+
+function addWindow(group: THREE.Group) {
+  const skies = {
+    golden: paintSky([[0, "#68afd0"], [0.68, "#d4e3dc"], [1, "#f4e0a8"]], "#8eaa88", "#6b957b"),
+    sunset: paintSky([[0, "#2f2c5c"], [0.46, "#a84c65"], [0.8, "#f08949"], [1, "#ffd27a"]], "#4e3346", "#312031"),
+    night: paintSky([[0, "#071022"], [0.6, "#132445"], [1, "#223960"]], "#122138", "#0b1627", true),
+  };
+  const viewMat = new THREE.MeshBasicMaterial({ map: skies.golden });
+  const view = new THREE.Mesh(new THREE.PlaneGeometry(26, 16), viewMat);
   view.name = "afternoon-window-view";
   view.position.set(-29, 21, 42.98);
   view.rotation.y = Math.PI;
@@ -311,22 +585,87 @@ function addWindow(group: THREE.Group): void {
         const x = 12 + column * 124;
         const y = 10 + row * 125;
         const glow = ctx.createLinearGradient(0, y, 0, y + 118);
-        glow.addColorStop(0, "rgba(255,222,151,0.24)");
-        glow.addColorStop(0.75, "rgba(255,222,151,0.15)");
+        glow.addColorStop(0, "rgba(255,222,151,0.28)");
+        glow.addColorStop(0.75, "rgba(255,222,151,0.16)");
         glow.addColorStop(1, "rgba(255,222,151,0)");
         ctx.fillStyle = glow;
         ctx.fillRect(x, y, 113, 117);
       }
     }
   });
-  const pool = new THREE.Mesh(new THREE.PlaneGeometry(27, 31), new THREE.MeshBasicMaterial({
-    map: sunlight, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  const poolMat = new THREE.MeshBasicMaterial({
+    map: sunlight, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-  }));
+  });
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(27, 31), poolMat);
   pool.name = "window-light-on-floor";
   pool.rotation.set(-Math.PI / 2, 0, -0.18);
   pool.position.set(-26, -0.035, 18);
   group.add(pool);
+  return { viewMat, poolMat, skies };
+}
+
+/** Diagonal volumetric sunbeams streaming from the dining window across the track. */
+function addVolumetricShafts(group: THREE.Group) {
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      color: { value: new THREE.Color(0xffe4ad) },
+      intensity: { value: 0.24 },
+      time: { value: 0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform vec3 color;
+      uniform float intensity;
+      uniform float time;
+      varying vec2 vUv;
+      void main() {
+        float across = sin(vUv.x * 3.14159);
+        float along = smoothstep(0.0, 0.2, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
+        float shimmer = 0.88 + 0.12 * sin(vUv.x * 9.0 + time * 0.6);
+        gl_FragColor = vec4(color, pow(across, 1.8) * along * shimmer * intensity);
+      }`,
+  });
+  const planes: THREE.Mesh[] = [];
+  for (const [x, rotY] of [[-33, 0.18], [-25, -0.14]] as const) {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(14, 34), mat);
+    mesh.position.set(x, 12.5, 29);
+    mesh.rotation.set(-0.74, rotY, -0.08);
+    mesh.renderOrder = 2;
+    group.add(mesh);
+    planes.push(mesh);
+  }
+  return {
+    setIntensity(value: number, colorHex: number) {
+      mat.uniforms.intensity!.value = value;
+      mat.uniforms.color!.value.setHex(colorHex);
+    },
+    update(elapsedSeconds: number, reducedMotion: boolean) {
+      mat.uniforms.time!.value = reducedMotion ? 0 : elapsedSeconds;
+    },
+  };
+}
+
+function addGantryAccent(group: THREE.Group): THREE.MeshStandardMaterial {
+  const stripMat = new THREE.MeshStandardMaterial({
+    color: 0xffd78a,
+    emissive: 0xff9a38,
+    emissiveIntensity: 0.75,
+    roughness: 0.25,
+  });
+  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 6.2), stripMat);
+  strip.position.set(-22.15, 5.1, -25);
+  group.add(strip);
+  return stripMat;
 }
 
 function addRug(group: THREE.Group): void {
@@ -548,7 +887,7 @@ function addPitKit(group: THREE.Group): void {
 
 function addDust(group: THREE.Group): { geometry: THREE.BufferGeometry; seeds: THREE.Vector3[] } {
   const rng = random(91);
-  const seeds = Array.from({ length: 56 }, () => new THREE.Vector3(-43 + rng() * 35, rng() * 24, 8 + rng() * 32));
+  const seeds = Array.from({ length: 72 }, () => new THREE.Vector3(-44 + rng() * 68, rng() * 24, -18 + rng() * 58));
   const geometry = new THREE.BufferGeometry().setFromPoints(seeds.map((seed) => new THREE.Vector3(seed.x, seed.y + 2, seed.z)));
   const map = paintedTexture(32, 32, (ctx) => {
     const glow = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
@@ -559,7 +898,7 @@ function addDust(group: THREE.Group): { geometry: THREE.BufferGeometry; seeds: T
     ctx.fillRect(0, 0, 32, 32);
   });
   const dust = new THREE.Points(geometry, new THREE.PointsMaterial({
-    map, color: 0xffe9bc, size: 0.13, transparent: true, opacity: 0.32,
+    map, color: 0xffe9bc, size: 0.14, transparent: true, opacity: 0.38,
     depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   dust.name = "window-sunbeam-dust";

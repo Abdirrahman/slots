@@ -28,7 +28,8 @@ const EVENT_TYPES: readonly RaceEvent["type"][] = [
   "checkpoint", "lap", "finish", "ordinary_collision", "blocked_lane_change", "crash",
   "respawn", "ghost_end", "power_up_collected", "shield_consumed", "boosted_impact",
   "hazard_placed", "hazard_activated", "hazard_removed", "hazard_consumed",
-  "boost_activated", "deslot_warning",
+  "boost_activated", "deslot_warning", "slingshot_activated", "apex_exit",
+  "launch_boost", "shield_deflect",
 ];
 
 function wrap(events: readonly RaceEvent[]): string {
@@ -61,6 +62,10 @@ function sample(type: RaceEvent["type"]): RaceEvent {
     case "hazard_consumed": return { ...timed, type, carId, hazardId: "hazard-0" };
     case "boost_activated": return { ...timed, type, carId, chargesRemaining: 1 };
     case "deslot_warning": return { ...timed, type, carId, cornerId: "corner-01" };
+    case "slingshot_activated": return { ...timed, type, carId, ticks: 24 };
+    case "apex_exit": return { ...timed, type, carId, cornerId: "corner-01", streak: 2, bonusBoost: false };
+    case "launch_boost": return { ...timed, type, carId, quality: "perfect" };
+    case "shield_deflect": return { ...timed, type, carId, sourceId: "hazard-0" };
   }
 }
 

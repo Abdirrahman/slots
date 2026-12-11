@@ -4,10 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#091727">
-  <meta name="description" content="Miniature cars. Full-size rivalry. Race the Dining Table Run in Slots Racing.">
-  <title>Slots Racing — Dining Table Run</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23091727'/%3E%3Cpath d='M5 22L10 10h12l5 12H5z' fill='%23ff912b'/%3E%3Crect x='10' y='13' width='12' height='5' rx='1' fill='%2370e2e6'/%3E%3C/svg%3E">
+  <meta name="description" content="Miniature cars. Full-size rivalry. Race the Dining Table Run and Workshop Bench in Slots Racing.">
+  <title>Slots Racing — Household Grand Prix</title>
 </head>
-<body data-phase="garage" data-boost="false" data-risk="false">
+<body data-phase="garage" data-boost="false" data-surge="false" data-risk="false" data-mood="golden">
   <main class="race-shell" aria-labelledby="race-title">
     <header class="masthead">
       <div class="brand-lockup">
@@ -16,7 +17,8 @@
         <span class="brand-stripes" aria-hidden="true"></span>
       </div>
       <div class="masthead-actions">
-        <p class="build-tag"><span aria-hidden="true"></span>Dining Table Run</p>
+        <p class="build-tag"><span aria-hidden="true"></span><span id="active-track-tag">Dining Table Run</span></p>
+        <button id="mood-button" class="utility-button" type="button" title="Cycle lighting mood (L)">Golden <kbd>L</kbd></button>
         <button id="camera-button" class="utility-button" type="button" title="Change camera (C)">Camera <kbd>C</kbd></button>
         <button id="fullscreen-button" class="utility-button icon-button" type="button" aria-label="Enter fullscreen" title="Fullscreen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
         <button id="settings-button" class="utility-button" type="button" aria-expanded="false" aria-controls="settings-panel">Settings</button>
@@ -30,14 +32,20 @@
       <label class="check-control"><input id="mute-control" type="checkbox"> Mute audio</label>
       <label for="volume-control">Volume <output id="volume-value" for="volume-control">70%</output></label>
       <input id="volume-control" type="range" min="0" max="1" step="0.05" value="0.7">
-      <p>Audio begins when you interact with the game.</p>
+      <label for="mood-select">Atmosphere lighting</label>
+      <select id="mood-select">
+        <option value="golden" selected>Golden Hour · sunlit afternoon</option>
+        <option value="sunset">Sunset Glow · low amber sun &amp; lamps</option>
+        <option value="night">Night Grand Prix · headlights &amp; neon rails</option>
+      </select>
+      <p>Audio begins when you interact with the game. Press <kbd>L</kbd> anytime to cycle lighting moods.</p>
       <p class="panel-hint">Select Settings again to close.</p>
     </section>
 
     <section id="credits-panel" class="utility-panel" aria-labelledby="credits-title" tabindex="-1" hidden>
       <p class="eyebrow">Made for the small screen</p>
       <h2 id="credits-title">Credits &amp; assets</h2>
-      <p>The Dining Room and four original cars are built in Blender from this repository&rsquo;s own scripts and editable sources. Track, room props, UI graphics and audio are original work.</p>
+      <p>The Dining Room, Workshop Bench, and four original cars are built from this repository&rsquo;s own scripts and editable sources. Track, room props, shaders, UI graphics, and audio are original work.</p>
       <p>Full provenance: <code>docs/ASSET_MANIFEST.md</code>. No third-party assets or bundled fonts are shipped.</p>
       <p class="panel-hint">Select Credits again to close.</p>
     </section>
@@ -45,14 +53,24 @@
     <p id="connection-message" class="connection-message" role="alert" hidden></p>
 
     <section id="setup-panel" class="solo-setup" aria-labelledby="setup-title">
-      <div class="circuit-heading"><span class="circuit-number" aria-hidden="true">01</span><div><p class="eyebrow">The household circuit</p><h2>Dining<br> Table Run<span>.</span></h2></div></div>
-      <div class="circuit-meta"><span>Four lanes</span><span>One finish line</span></div>
+      <div class="circuit-heading">
+        <span id="circuit-number" class="circuit-number" aria-hidden="true">01</span>
+        <div>
+          <p id="circuit-eyebrow" class="eyebrow">The household circuit</p>
+          <h2 id="circuit-title">Dining<br> Table Run<span>.</span></h2>
+        </div>
+      </div>
+      <div class="circuit-switcher" role="group" aria-label="Select circuit">
+        <button type="button" class="circuit-pill" data-track-id="dining-table-run" aria-pressed="true"><b>01</b> Dining Room</button>
+        <button type="button" class="circuit-pill" data-track-id="workshop-bench" aria-pressed="false"><b>02</b> Workshop Bench</button>
+      </div>
+      <div id="circuit-meta" class="circuit-meta"><span>Four lanes</span><span>Sweeping bridge</span></div>
       <div class="quick-start">
         <div>
           <p class="eyebrow">Quick race</p>
           <h2 id="setup-title">Small cars. Big race.</h2>
           <p id="solo-summary">3 laps · 2 easy opponents · 3V · automatic throttle</p>
-          <p class="start-instructions" id="start-instructions">The car accelerates and brakes for corners automatically. Use A / D or ← / → to change lanes. Space uses a boost.</p>
+          <p class="start-instructions" id="start-instructions">The car accelerates and brakes for corners automatically. Use A / D or ← / → to change lanes. Hold W or Space on 1 for a launch boost.</p>
         </div>
         <div class="quick-start-actions">
           <button id="solo-button" type="button" aria-describedby="start-status start-instructions" disabled>Play single player</button>
@@ -66,7 +84,7 @@
           <div><label for="race-voltage">Voltage</label><select id="race-voltage"><option value="3" selected>3V · forgiving</option><option value="6">6V · club pace</option><option value="9">9V · expert</option></select></div>
           <div><label for="race-laps">Laps</label><select id="race-laps"><option value="1">1 · practice</option><option value="3" selected>3 · sprint</option><option value="5">5 · race</option></select></div>
           <label class="assist-choice"><input id="driving-assist" type="checkbox" checked> Automatic throttle and corner braking</label>
-          <p id="rules-description">Shared random pickups on safe straights. Equal item odds; no pace assistance.</p>
+          <p id="rules-description">Shared random pickups on safe straights. Draft &amp; switch lanes to Slingshot; nail clean corners for Apex Flow.</p>
         </fieldset>
         <fieldset class="setup-group solo-fields">
           <legend>Opponents</legend>
@@ -101,8 +119,9 @@
     <section class="race-stage" aria-label="Race view">
       <div class="race-viewport">
         <canvas id="race-canvas" tabindex="0" aria-disabled="true" aria-label="Chase view of the authoritative four-Lane Race. Use W or Up for throttle, S or Down to brake, A/D or Left/Right to change lanes. Space boosts, Q shields, E places a mine and F barges during boost."></canvas>
+        <canvas id="speed-lines" class="speed-lines" aria-hidden="true"></canvas>
         <div class="stage-vignette" aria-hidden="true"></div>
-        <div id="asset-status" class="asset-status" role="status"><span>Loading the Dining Room and cars…</span><button id="asset-retry" type="button" hidden>Retry loading</button></div>
+        <div id="asset-status" class="asset-status" role="status"><span>Loading the circuits and cars…</span><button id="asset-retry" type="button" hidden>Retry loading</button></div>
         <div id="webgl-error" class="webgl-error" role="alert" hidden><strong>WebGL2 is unavailable.</strong>This track requires a browser and graphics driver with WebGL2 enabled.</div>
         <aside class="race-data" aria-label="Race status">
           <div class="data-cell position-cell"><span>Position</span><strong id="position-value">—</strong></div>
@@ -110,22 +129,53 @@
           <div class="data-cell data-cell--wide"><span>Race control</span><strong id="status-value">Loading race…</strong></div>
           <div class="data-cell time-cell"><span>Race time</span><strong id="time-value">0.000</strong></div>
         </aside>
+        <aside id="corner-radar" class="corner-radar" aria-label="Upcoming corner and lane grip" hidden>
+          <div class="corner-radar-head">
+            <span id="corner-arrow" class="corner-arrow" aria-hidden="true">↑</span>
+            <div>
+              <strong id="corner-label">STRAIGHT</strong>
+              <small id="corner-distance">Full speed ahead</small>
+            </div>
+            <span id="flow-badge" class="flow-badge" hidden>FLOW ×1</span>
+          </div>
+          <div id="lane-grip-strip" class="lane-grip-strip" aria-label="Lane grip guide">
+            <span data-lane="0"><i>1</i><em>—</em></span>
+            <span data-lane="1"><i>2</i><em>—</em></span>
+            <span data-lane="2"><i>3</i><em>—</em></span>
+            <span data-lane="3"><i>4</i><em>—</em></span>
+          </div>
+        </aside>
         <aside class="standings-hud" aria-label="Live race standings"><p class="eyebrow">Race order</p><ol id="race-leaderboard"></ol></aside>
-        <aside class="track-map" aria-label="Circuit map"><p class="eyebrow">Dining Table Run</p><canvas id="minimap" width="240" height="160" aria-label="Circuit map with racer positions"></canvas><span class="map-caption">Household circuit / 01</span></aside>
+        <aside class="track-map" aria-label="Circuit map"><p id="minimap-title" class="eyebrow">Dining Table Run</p><canvas id="minimap" width="240" height="160" aria-label="Circuit map with racer positions"></canvas><span id="minimap-caption" class="map-caption">Household circuit / 01</span></aside>
         <aside class="race-meters" aria-label="Race gaps and active effects">
           <div class="race-gaps"><p class="gap-line"><span>Ahead</span><strong id="gap-ahead-value">—</strong></p><p class="gap-line"><span>Behind</span><strong id="gap-behind-value">—</strong></p></div>
           <p class="boost-meter" id="boost-meter" data-charges="0"><span>Boost reserve</span><strong id="boost-value">0 / 3</strong></p>
+          <div id="slingshot-meter" class="slingshot-meter" data-ready="false" hidden>
+            <div class="slingshot-head"><span>Slipstream</span><strong id="slingshot-label">Drafting…</strong></div>
+            <div class="slingshot-track"><span id="slingshot-fill"></span></div>
+          </div>
           <ul id="effect-list" class="effect-list" aria-label="Active effects"></ul>
           <p id="deslot-warning" class="deslot-warning" role="status" hidden>Too much speed for this corner</p>
         </aside>
+        <div id="launch-hud" class="launch-hud" hidden>
+          <p class="launch-title">Grid Launch · Hold <kbd>W</kbd> or <kbd>Space</kbd> on <b>1</b></p>
+          <div class="launch-bar"><span class="launch-sweet"></span><span id="launch-needle" class="launch-needle"></span></div>
+          <p id="launch-readout" class="launch-readout">Rev into the green zone at lights-out</p>
+        </div>
         <p id="race-callout" class="race-callout" aria-live="polite" aria-atomic="true"></p>
         <p id="event-message" class="event-message" aria-live="polite" aria-atomic="true"></p>
-        <p class="scene-caption" aria-hidden="true"><span>DINING TABLE RUN</span>Miniature cars. Full-size rivalry.</p>
+        <p id="scene-caption" class="scene-caption" aria-hidden="true"><span>DINING TABLE RUN</span>Miniature cars. Full-size rivalry.</p>
       </div>
       <aside class="driving-data" aria-label="Driving feedback">
-        <div id="speed-dial" class="speed-dial"><span class="speed-label">Speed <span>km/h</span></span><strong id="speed-value">0.0 speed</strong><span class="speed-scale" aria-hidden="true">0 <span>30</span> 60</span></div>
+        <div id="speed-dial" class="speed-dial"><span class="speed-label">Speed <span>km/h</span></span><strong id="speed-value">0</strong><span class="speed-scale" aria-hidden="true">0 <span>30</span> 60</span></div>
         <div class="traction-data"><span id="grip-value">Grip ready</span><meter id="grip-meter" min="0" max="1" low="0.3" high="0.75" optimum="0" value="0" aria-label="Grip pressure"></meter></div>
-        <span id="inventory-value">Space Boost · Q Shield · E Mine · F Barge</span>
+        <div id="item-dock" class="item-dock" aria-label="Tactical items">
+          <div class="dock-slot" id="dock-boost" data-ready="false"><kbd>Space</kbd><b>Boost</b><span id="dock-boost-val">0/2</span></div>
+          <div class="dock-slot" id="dock-shield" data-ready="false"><kbd>Q</kbd><b>Shield</b><span id="dock-shield-val">0</span></div>
+          <div class="dock-slot" id="dock-mine" data-ready="false"><kbd>E</kbd><b>Mine</b><span id="dock-mine-val">0</span></div>
+          <div class="dock-slot" id="dock-barge" data-ready="false"><kbd>F</kbd><b>Barge</b><span id="dock-barge-val">Boost</span></div>
+        </div>
+        <span id="inventory-value" class="sr-only">Space Boost · Q Shield · E Mine · F Barge</span>
         <span id="sector-value">Sector times appear at checkpoints</span>
       </aside>
       <div class="touch-controls" aria-label="Driving controls">
@@ -136,8 +186,14 @@
 
     <section class="results" aria-labelledby="results-title">
       <p class="eyebrow" id="results-title">Official results</p>
-      <h2 class="results-heading">Finish line.</h2>
+      <h2 id="results-heading" class="results-heading">Finish line.</h2>
       <ol id="result-list" hidden></ol>
+      <div id="telemetry-grid" class="telemetry-grid" hidden>
+        <div><span>Top speed</span><strong id="stat-top-speed">—</strong></div>
+        <div><span>Slingshots</span><strong id="stat-slingshots">0</strong></div>
+        <div><span>Clean apexes</span><strong id="stat-apexes">0</strong></div>
+        <div><span>Best sector</span><strong id="stat-best-sector">—</strong></div>
+      </div>
       <p id="best-time-value" class="best-time">Local best: —</p>
       <p id="cup-value" class="cup-value" aria-live="polite"></p>
       <p class="storage-note">Personal bests are saved in this browser.</p>
@@ -147,7 +203,7 @@
       <div class="instructions" aria-label="Keyboard controls">
         <span id="driving-instructions">Automatic throttle on · use A / D or ← / → to change lanes</span>
         <span><kbd>A</kbd><kbd>←</kbd> Lane left</span><span><kbd>D</kbd><kbd>→</kbd> Lane right</span><span><kbd>Space</kbd> Boost · <kbd>Q</kbd> Shield · <kbd>E</kbd> Mine</span>
-        <span class="advanced-controls">S / ↓ Brake · F Barge during Boost · Gamepad: RT throttle, LT brake, D-pad lanes, A boost, X shield, B mine, Y barge</span>
+        <span class="advanced-controls">S / ↓ Brake · F Barge during Boost · Draft + lane swap = Slingshot · L Lighting mood · C Camera</span>
       </div>
       <div class="actions"><button id="start-button" type="button" hidden>Start Race</button><button id="rematch-button" type="button" hidden>Race again</button><button id="garage-button" type="button" hidden>Return to garage</button></div>
     </footer>

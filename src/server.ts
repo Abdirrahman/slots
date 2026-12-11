@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
-import { DEFAULT_TRACK } from "./authored-track";
+import { DEFAULT_TRACK, trackById } from "./authored-track";
 import { MAX_EVENT_BATCH, MAX_MESSAGE_BYTES, SERVER_TICKS_PER_SECOND } from "./multiplayer-config";
 import { PROTOCOL_VERSION, ProtocolError, parseClientCommand, type ClientCommand } from "./protocol";
 import type { CarProfile, RaceConfiguration, RaceEvent, Track } from "./race";
@@ -96,7 +96,7 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
         hostId: playerId,
         hostName: command.name,
         ...(command.carAssetId === undefined ? {} : { hostCarAssetId: command.carAssetId }),
-        track: options.track ?? DEFAULT_TRACK,
+        track: command.trackId !== undefined ? trackById(command.trackId) : (options.track ?? DEFAULT_TRACK),
         ...(options.carProfile === undefined ? {} : { carProfile: options.carProfile }),
         ...((command.configuration ?? options.configuration) === undefined ? {} : { configuration: command.configuration ?? options.configuration }),
         ...(command.type === "create_solo_race" ? {

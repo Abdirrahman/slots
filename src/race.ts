@@ -103,6 +103,11 @@ export interface CarState {
   readonly lastPickupTick?: number;
   readonly bargeTicks?: number;
   readonly bargeCooldown?: number;
+  readonly draftCharge?: number;
+  readonly slingshotTicks?: number;
+  readonly apexCharge?: number;
+  readonly apexTicks?: number;
+  readonly flowStreak?: number;
 }
 export interface PowerUpOpportunityState {
   readonly id: string;
@@ -163,7 +168,11 @@ export type RaceEvent =
   | (TimedEvent & { readonly type: "hazard_activated" | "hazard_removed"; readonly hazardId: string })
   | (TimedEvent & { readonly type: "hazard_consumed"; readonly carId: string; readonly hazardId: string })
   | (TimedEvent & { readonly type: "boost_activated"; readonly carId: string; readonly chargesRemaining: number })
-  | (TimedEvent & { readonly type: "deslot_warning"; readonly carId: string; readonly cornerId: string });
+  | (TimedEvent & { readonly type: "deslot_warning"; readonly carId: string; readonly cornerId: string })
+  | (TimedEvent & { readonly type: "slingshot_activated"; readonly carId: string; readonly ticks: number })
+  | (TimedEvent & { readonly type: "apex_exit"; readonly carId: string; readonly cornerId: string; readonly streak: number; readonly bonusBoost: boolean })
+  | (TimedEvent & { readonly type: "launch_boost"; readonly carId: string; readonly quality: "good" | "perfect" })
+  | (TimedEvent & { readonly type: "shield_deflect"; readonly carId: string; readonly sourceId: string });
 
 export interface RaceCarStart {
   readonly id: string;
@@ -228,6 +237,37 @@ export const PROVISIONAL_CORNERING = Object.freeze({
 export const PROVISIONAL_SLIPSTREAM = Object.freeze({
   rangeProgress: 9,
   maximumBonus: 0.12,
+});
+
+/**
+ * Active racecraft dynamics for Club, Party, and Time Trial modes.
+ * Rewards drafting-to-overtake slingshots, clean edge-of-grip corner exits,
+ * timed grid launches, and reactive shield deflects.
+ */
+export const PROVISIONAL_DYNAMICS = Object.freeze({
+  draftChargePerTick: 1 / 45,
+  draftDecayPerTick: 1 / 60,
+  slingshotThreshold: 0.4,
+  slingshotMinTicks: 18,
+  slingshotBonusTicks: 24,
+  slingshotMaxTicks: 45,
+  slingshotSpeedMultiplier: 1.14,
+  slingshotAccelMultiplier: 1.45,
+  apexMinSpeedFraction: 0.78,
+  apexExitThreshold: 0.42,
+  apexMinTicks: 14,
+  apexBonusTicks: 16,
+  apexMaxTicks: 32,
+  apexSpeedMultiplier: 1.10,
+  apexAccelMultiplier: 1.35,
+  maxFlowStreak: 5,
+  maxCombinedSpeedMultiplier: 1.34,
+  shieldDeflectWindowTicks: 18,
+  shieldDeflectSlingshotTicks: 24,
+  launchGoodSpeedFraction: 0.28,
+  launchPerfectSpeedFraction: 0.48,
+  launchGoodTicks: 18,
+  launchPerfectTicks: 32,
 });
 
 export const SYNTHETIC_CIRCULAR_TRACK: Track = Object.freeze({
@@ -324,6 +364,7 @@ export function createRace(options: CreateRaceOptions): RaceState {
       ...(options.configuration.rules === undefined ? {} : {
         shieldCharges: 0, mineCharges: 0, travelled: 0, lastPickupTravel: -track.length,
         lastPickupTick: -300, bargeTicks: 0, bargeCooldown: 0,
+        draftCharge: 0, slingshotTicks: 0, apexCharge: 0, apexTicks: 0, flowStreak: 0,
       }),
     };
   }).sort(compareCarIds);
@@ -359,6 +400,12 @@ interface CarProposal {
   lastPickupTick: number;
   bargeTicks: number;
   bargeCooldown: number;
+  draftCharge: number;
+  slingshotTicks: number;
+  apexCharge: number;
+  apexTicks: number;
+  flowStreak: number;
+  activatedSlingshotTicks: number;
   activatedBoost: boolean;
   crashedThisTick: boolean;
 }
@@ -381,6 +428,7 @@ export function advanceRace(state: RaceState, inputs: RaceInputs): { readonly st
   const slipstream = slipstreamBonuses(state);
   const proposals = state.cars.map((car) => proposeCar(state, car, inputs[car.id], slipstream.get(car.id) ?? 0));
   emitBoostActivations(state, proposals, events);
+  emitSlingshotActivations(state, proposals, events);
   respawnCars(state, proposals, hazards, events);
   resolveDeslots(state, proposals, events);
   const laneResolved = resolveLaneClaims(state, proposals, events);
@@ -467,6 +515,14 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
   }
   const activatedBarge = !idle && !car.ghost && input?.barge === true && boostTicksRemaining > 0 && bargeCooldown === 0;
   if (activatedBarge) bargeTicks = 12;
+  const dynamicRules = race.configuration.rules !== undefined;
+  let draftCharge = dynamicRules ? clamp(car.draftCharge ?? 0, 0, 1) : 0;
+  let slingshotTicks = dynamicRules ? Math.max(0, (car.slingshotTicks ?? 0) - 1) : 0;
+  let apexCharge = dynamicRules ? clamp(car.apexCharge ?? 0, 0, 1) : 0;
+  let apexTicks = dynamicRules ? Math.max(0, (car.apexTicks ?? 0) - 1) : 0;
+  const flowStreak = dynamicRules ? Math.max(0, Math.min(PROVISIONAL_DYNAMICS.maxFlowStreak, car.flowStreak ?? 0)) : 0;
+  let activatedSlingshotTicks = 0;
+
   const inventory = { shieldCharges, mineCharges, lastPickupTravel: car.lastPickupTravel ?? -race.track.length,
     lastPickupTick: car.lastPickupTick ?? -300, bargeTicks, bargeCooldown: activatedBarge ? 90 : bargeCooldown };
   if (idle) {
@@ -477,13 +533,60 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
       ghostMinimumTicksRemaining: car.ghostMinimumTicksRemaining,
       shieldTicksRemaining, boostTicksRemaining, boostCharges,
       deslotPressure: Math.max(0, car.deslotPressure - PROVISIONAL_CORNERING.deslotRecoveryPerTick),
-      drafting: false, activatedBoost, crashedThisTick: false,
+      drafting: false,
+      draftCharge: 0, slingshotTicks: 0, apexCharge: 0, apexTicks: 0, flowStreak: car.crashRecoveryTicksRemaining > 0 ? 0 : flowStreak,
+      activatedSlingshotTicks: 0, activatedBoost, crashedThisTick: false,
     };
   }
+  let transition = car.laneTransition;
+  let startedLaneChange = false;
+  if (transition?.phase === "returning") {
+    const progress = Math.max(0, transition.progress - 1 / car.profile.laneChangeDurationTicks);
+    transition = progress === 0 ? null : { ...transition, progress };
+  } else {
+    if (transition === null && (input?.laneChange === -1 || input?.laneChange === 1)) {
+      const targetLane = car.lane + input.laneChange;
+      if (targetLane >= 0 && targetLane <= 3) {
+        transition = { from: car.lane, to: targetLane as LaneIndex, progress: 0, phase: "changing" };
+        startedLaneChange = true;
+      }
+    }
+    if (transition?.phase === "changing") {
+      transition = { ...transition, progress: Math.min(1, transition.progress + 1 / car.profile.laneChangeDurationTicks) };
+    }
+  }
+
+  if (dynamicRules && !car.ghost) {
+    if (slipstream > 0) draftCharge = clamp(draftCharge + PROVISIONAL_DYNAMICS.draftChargePerTick, 0, 1);
+    else draftCharge = Math.max(0, draftCharge - PROVISIONAL_DYNAMICS.draftDecayPerTick);
+    if (startedLaneChange && draftCharge >= PROVISIONAL_DYNAMICS.slingshotThreshold) {
+      const granted = Math.min(
+        PROVISIONAL_DYNAMICS.slingshotMaxTicks,
+        Math.round(PROVISIONAL_DYNAMICS.slingshotMinTicks + draftCharge * PROVISIONAL_DYNAMICS.slingshotBonusTicks),
+      );
+      slingshotTicks = Math.max(slingshotTicks, granted);
+      activatedSlingshotTicks = granted;
+      draftCharge = 0;
+    }
+  } else {
+    draftCharge = 0;
+  }
+
   const boosting = boostTicksRemaining > 0;
-  const unrestricted = car.profile.topSpeedPerSecond
-    * (boosting ? PROVISIONAL_POWER_UPS.boostSpeedMultiplier : 1)
+  const slingshotting = slingshotTicks > 0;
+  const apexSurging = apexTicks > 0;
+  const rawSpeedMultiplier = (boosting ? PROVISIONAL_POWER_UPS.boostSpeedMultiplier : 1)
+    * (slingshotting ? PROVISIONAL_DYNAMICS.slingshotSpeedMultiplier : 1)
+    * (apexSurging ? PROVISIONAL_DYNAMICS.apexSpeedMultiplier : 1)
     * (1 + slipstream);
+  const speedMultiplier = dynamicRules
+    ? Math.min(PROVISIONAL_DYNAMICS.maxCombinedSpeedMultiplier, rawSpeedMultiplier)
+    : rawSpeedMultiplier;
+  const unrestricted = car.profile.topSpeedPerSecond * speedMultiplier;
+  const accelMultiplier = Math.max(
+    slingshotting ? PROVISIONAL_DYNAMICS.slingshotAccelMultiplier : 1,
+    apexSurging ? PROVISIONAL_DYNAMICS.apexAccelMultiplier : 1,
+  );
   // The automatic throttle lifts for a corner it is about to enter. Boost deliberately does
   // not lift, which is what turns a Boost charge into a decision instead of free speed.
   const assisted = race.configuration.rules === undefined || race.configuration.assist === true;
@@ -493,21 +596,27 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
     : unrestricted * throttle;
 
   const speed = car.speed < target
-    ? Math.min(target, car.speed + car.profile.accelerationPerSecondSquared * TICK_SECONDS)
+    ? Math.min(target, car.speed + car.profile.accelerationPerSecondSquared * accelMultiplier * TICK_SECONDS)
     : Math.max(target, car.speed - (input?.brake || assisted ? car.profile.brakingPerSecondSquared : 3) * TICK_SECONDS);
-  let transition = car.laneTransition;
-  if (transition?.phase === "returning") {
-    const progress = Math.max(0, transition.progress - 1 / car.profile.laneChangeDurationTicks);
-    transition = progress === 0 ? null : { ...transition, progress };
+
+  if (dynamicRules && !car.ghost) {
+    const corner = activeCorner(race.track, car);
+    if (corner !== null) {
+      const limit = cornerLaneLimit(corner, occupiedLanes(car), true);
+      if (speed >= limit * PROVISIONAL_DYNAMICS.apexMinSpeedFraction) {
+        const edgeRatio = clamp((speed / limit - PROVISIONAL_DYNAMICS.apexMinSpeedFraction) / 0.24, 0, 1);
+        const lineBonus = clamp(lanePaceFactor(race, car), 0.9, 1.25);
+        apexCharge = clamp(apexCharge + (0.015 + edgeRatio * 0.022) * lineBonus, 0, 1);
+      } else {
+        apexCharge = Math.max(0, apexCharge - 0.008);
+      }
+    } else {
+      apexCharge = Math.max(0, apexCharge - 0.02);
+    }
   } else {
-    if (transition === null && (input?.laneChange === -1 || input?.laneChange === 1)) {
-      const target = car.lane + input.laneChange;
-      if (target >= 0 && target <= 3) transition = { from: car.lane, to: target as LaneIndex, progress: 0, phase: "changing" };
-    }
-    if (transition?.phase === "changing") {
-      transition = { ...transition, progress: Math.min(1, transition.progress + 1 / car.profile.laneChangeDurationTicks) };
-    }
+    apexCharge = 0;
   }
+
   return {
     ...inventory, car, speed, distance: speed * TICK_SECONDS * lanePaceFactor(race, car), lane: car.lane, transition, contact: null,
     crashRecoveryTicksRemaining: 0,
@@ -515,7 +624,9 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
     ghostMinimumTicksRemaining: car.ghostMinimumTicksRemaining,
     shieldTicksRemaining, boostTicksRemaining, boostCharges,
     deslotPressure: nextDeslotPressure(race.track, car, speed, race.configuration.rules !== undefined),
-    drafting: slipstream > 0, activatedBoost, crashedThisTick: false,
+    drafting: slipstream > 0,
+    draftCharge, slingshotTicks, apexCharge, apexTicks, flowStreak, activatedSlingshotTicks,
+    activatedBoost, crashedThisTick: false,
   };
 }
 
@@ -601,6 +712,13 @@ function emitBoostActivations(race: RaceState, motions: readonly CarProposal[], 
   for (const motion of [...motions].sort((a, b) => compareCarIds(a.car, b.car))) {
     if (!motion.activatedBoost) continue;
     events.push({ type: "boost_activated", carId: motion.car.id, chargesRemaining: motion.boostCharges, tick: race.tick, timeSeconds: race.tick * TICK_SECONDS });
+  }
+}
+
+function emitSlingshotActivations(race: RaceState, motions: readonly CarProposal[], events: RaceEvent[]): void {
+  for (const motion of [...motions].sort((a, b) => compareCarIds(a.car, b.car))) {
+    if (motion.activatedSlingshotTicks <= 0) continue;
+    events.push({ type: "slingshot_activated", carId: motion.car.id, ticks: motion.activatedSlingshotTicks, tick: race.tick, timeSeconds: race.tick * TICK_SECONDS });
   }
 }
 
@@ -852,8 +970,15 @@ function interactionOrder(kind: InteractionKind): number {
 
 function consumeShield(motion: CarProposal, sourceId: string, race: RaceState, fraction: number, events: RaceEvent[]): boolean {
   if (motion.shieldTicksRemaining === 0) return false;
+  const perfectDeflect = race.configuration.rules !== undefined
+    && motion.shieldTicksRemaining >= PROVISIONAL_DURATIONS.shieldTicks - PROVISIONAL_DYNAMICS.shieldDeflectWindowTicks;
   motion.shieldTicksRemaining = 0;
-  events.push({ type: "shield_consumed", carId: motion.car.id, sourceId, tick: race.tick, timeSeconds: (race.tick + fraction) * TICK_SECONDS });
+  const timeSeconds = (race.tick + fraction) * TICK_SECONDS;
+  events.push({ type: "shield_consumed", carId: motion.car.id, sourceId, tick: race.tick, timeSeconds });
+  if (perfectDeflect) {
+    motion.slingshotTicks = Math.max(motion.slingshotTicks, PROVISIONAL_DYNAMICS.shieldDeflectSlingshotTicks);
+    events.push({ type: "shield_deflect", carId: motion.car.id, sourceId, tick: race.tick, timeSeconds });
+  }
   return true;
 }
 function crashCar(motion: CarProposal, distance: number, cause: CrashCause, sourceId: string, race: RaceState, fraction: number, events: RaceEvent[]): void {
@@ -865,6 +990,11 @@ function crashCar(motion: CarProposal, distance: number, cause: CrashCause, sour
   motion.crashRecoveryTicksRemaining = race.configuration.rules === undefined ? PROVISIONAL_DURATIONS.crashRecoveryTicks : 36;
   motion.deslotPressure = 0;
   motion.drafting = false;
+  motion.draftCharge = 0;
+  motion.slingshotTicks = 0;
+  motion.apexCharge = 0;
+  motion.apexTicks = 0;
+  motion.flowStreak = 0;
   motion.ghost = false;
   motion.ghostMinimumTicksRemaining = 0;
   motion.crashedThisTick = true;
@@ -963,7 +1093,10 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
       crashRecoveryTicksRemaining: motion.crashRecoveryTicksRemaining, ghost: motion.ghost,
       shieldTicksRemaining: motion.shieldTicksRemaining, boostTicksRemaining: motion.boostTicksRemaining,
       boostCharges: motion.boostCharges, deslotPressure: motion.deslotPressure, drafting: false,
-      ...(race.configuration.rules === undefined ? {} : { bargeTicks: motion.bargeTicks, bargeCooldown: motion.bargeCooldown }),
+      ...(race.configuration.rules === undefined ? {} : {
+        bargeTicks: motion.bargeTicks, bargeCooldown: motion.bargeCooldown,
+        draftCharge: 0, slingshotTicks: 0, apexCharge: 0, apexTicks: 0, flowStreak: 0,
+      }),
     };
   }
   const respawned = car.crashRecoveryTicksRemaining > 0 && motion.crashRecoveryTicksRemaining === 0;
@@ -996,9 +1129,35 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
       }
     } else nextCheckpointIndex = 0;
   }
+  const nextProgress = modulo(startProgress + forwardTravel, race.track.length);
+  let apexCharge = motion.apexCharge;
+  let apexTicks = motion.apexTicks;
+  let flowStreak = motion.flowStreak;
+  let boostCharges = motion.boostCharges;
+  if (race.configuration.rules !== undefined && result === "racing" && !motion.crashedThisTick && !motion.ghost && !respawned) {
+    const previousCorner = activeCorner(race.track, car);
+    const nextCorner = activeCorner(race.track, { progress: nextProgress });
+    if (previousCorner !== null && nextCorner === null && apexCharge >= PROVISIONAL_DYNAMICS.apexExitThreshold) {
+      apexTicks = Math.min(
+        PROVISIONAL_DYNAMICS.apexMaxTicks,
+        Math.round(PROVISIONAL_DYNAMICS.apexMinTicks + apexCharge * PROVISIONAL_DYNAMICS.apexBonusTicks),
+      );
+      flowStreak = Math.min(PROVISIONAL_DYNAMICS.maxFlowStreak, flowStreak + 1);
+      const canEarnBoost = race.configuration.rules !== "trial"
+        && (flowStreak === 3 || flowStreak === 5)
+        && boostCharges < 2
+        && (boostCharges + motion.shieldCharges + motion.mineCharges) < 3;
+      if (canEarnBoost) boostCharges += 1;
+      apexCharge = 0;
+      events.push({
+        type: "apex_exit", carId: car.id, cornerId: previousCorner.id,
+        streak: flowStreak, bonusBoost: canEarnBoost, tick: race.tick, timeSeconds: (race.tick + 1) * TICK_SECONDS,
+      });
+    }
+  }
   return {
     ...car,
-    progress: modulo(startProgress + forwardTravel, race.track.length),
+    progress: nextProgress,
     speed: result === "racing" ? motion.speed : 0,
     lane: motion.lane,
     laneTransition: result === "racing" ? motion.transition : null,
@@ -1011,6 +1170,11 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
       travelled: (car.travelled ?? 0) + forwardTravel,
       lastPickupTravel: motion.lastPickupTravel, lastPickupTick: motion.lastPickupTick,
       bargeTicks: motion.bargeTicks, bargeCooldown: motion.bargeCooldown,
+      draftCharge: result === "racing" ? motion.draftCharge : 0,
+      slingshotTicks: result === "racing" ? motion.slingshotTicks : 0,
+      apexCharge: result === "racing" ? apexCharge : 0,
+      apexTicks: result === "racing" ? apexTicks : 0,
+      flowStreak: result === "racing" ? flowStreak : 0,
     }),
     crashRecoveryTicksRemaining: motion.crashRecoveryTicksRemaining,
     ghost: motion.ghost,
@@ -1019,7 +1183,7 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
       : Math.max(0, motion.ghostMinimumTicksRemaining - 1),
     shieldTicksRemaining: motion.shieldTicksRemaining,
     boostTicksRemaining: motion.boostTicksRemaining,
-    boostCharges: motion.boostCharges,
+    boostCharges,
     deslotPressure: motion.deslotPressure,
     drafting: result === "racing" && motion.crashRecoveryTicksRemaining === 0 && motion.drafting,
   };
@@ -1121,6 +1285,7 @@ function eventSourceId(event: RaceEvent): string {
   if ("hazardId" in event) return event.hazardId;
   if ("opportunityId" in event) return event.opportunityId;
   if ("checkpointId" in event) return event.checkpointId;
+  if ("cornerId" in event) return event.cornerId;
   return "";
 }
 function compareCyclicPosition(a: CarProposal, b: CarProposal): number { return a.car.progress - b.car.progress || -compareCarIds(a.car, b.car); }
@@ -1195,6 +1360,61 @@ function lanePaceFactor(race: RaceState, car: CarState): number {
 export function gripLimit(race: RaceState, car: CarState): number {
   const corner = activeCorner(race.track, car);
   return corner === null ? Infinity : cornerLaneLimit(corner, occupiedLanes(car), race.configuration.rules !== undefined);
+}
+
+export interface CornerPreview {
+  readonly corner: TrackCorner;
+  readonly inside: boolean;
+  readonly distance: number;
+  readonly laneLimits: readonly [number, number, number, number];
+}
+
+/** Reports the current or nearest approaching corner and each lane's physical grip limit. */
+export function upcomingCornerInfo(track: Track, progress: number, manualRules = true): CornerPreview | null {
+  const corners = track.corners ?? [];
+  if (corners.length === 0) return null;
+  const inside = activeCorner(track, { progress });
+  const toLimits = (corner: TrackCorner): readonly [number, number, number, number] => {
+    const sum = Math.max(...corner.laneSpeedLimits) + Math.min(...corner.laneSpeedLimits);
+    return [0, 1, 2, 3].map((lane) => manualRules ? sum - corner.laneSpeedLimits[lane]! : corner.laneSpeedLimits[lane]!) as unknown as readonly [number, number, number, number];
+  };
+  if (inside !== null) {
+    return { corner: inside, inside: true, distance: forwardDistance(progress, inside.toProgress, track.length), laneLimits: toLimits(inside) };
+  }
+  let nearest: TrackCorner | null = null;
+  let nearestDistance = Infinity;
+  for (const corner of corners) {
+    const dist = forwardDistance(progress, corner.fromProgress, track.length);
+    if (dist < nearestDistance) { nearest = corner; nearestDistance = dist; }
+  }
+  return nearest === null ? null : { corner: nearest, inside: false, distance: nearestDistance, laneLimits: toLimits(nearest) };
+}
+
+/** Applies authoritative grid launch boosts at lights-out when modern rules are active. */
+export function applyLaunchBoosts(
+  state: RaceState,
+  launches: Readonly<Record<string, "good" | "perfect" | undefined>>,
+): { readonly state: RaceState; readonly events: readonly RaceEvent[] } {
+  if (state.configuration.rules === undefined) return { state, events: [] };
+  const events: RaceEvent[] = [];
+  const cars = state.cars.map((car) => {
+    const quality = launches[car.id];
+    if (quality === undefined || car.result !== "racing") return car;
+    const speedFraction = quality === "perfect"
+      ? PROVISIONAL_DYNAMICS.launchPerfectSpeedFraction
+      : PROVISIONAL_DYNAMICS.launchGoodSpeedFraction;
+    const ticks = quality === "perfect"
+      ? PROVISIONAL_DYNAMICS.launchPerfectTicks
+      : PROVISIONAL_DYNAMICS.launchGoodTicks;
+    events.push({ type: "launch_boost", carId: car.id, quality, tick: state.tick, timeSeconds: state.tick * TICK_SECONDS });
+    return {
+      ...car,
+      speed: Math.max(car.speed, car.profile.topSpeedPerSecond * speedFraction),
+      slingshotTicks: Math.max(car.slingshotTicks ?? 0, ticks),
+    };
+  });
+  events.sort(compareEvents);
+  return { state: { ...state, cars }, events };
 }
 
 export function raceCarProfile(assetId: string, voltage: 3 | 6 | 9 = 6): CarProfile {

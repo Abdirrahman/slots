@@ -70,6 +70,7 @@ export class RaceAudio {
   private speedRatio = 0;
   private braking = false;
   private boosting = false;
+  private surging = false;
   private racing = false;
   private lastEngineUpdate = -Infinity;
   private noise: AudioBuffer | null = null;
@@ -116,12 +117,13 @@ export class RaceAudio {
   setSettings(settings: LocalSettings): void { this.update(settings); }
 
   /** Persistent voices are retuned, never recreated, in the render loop. */
-  updateEngine(speed: number, topSpeed: number, braking: boolean, boosting: boolean, racing: boolean): void {
+  updateEngine(speed: number, topSpeed: number, braking: boolean, boosting: boolean, racing: boolean, surging = false): void {
     this.speedRatio = Number.isFinite(speed) && Number.isFinite(topSpeed) && topSpeed > 0
       ? Math.min(1.4, Math.max(0, speed / topSpeed)) : 0;
-    if (this.racing !== racing || this.braking !== braking || this.boosting !== boosting) this.lastEngineUpdate = -Infinity;
+    if (this.racing !== racing || this.braking !== braking || this.boosting !== boosting || this.surging !== surging) this.lastEngineUpdate = -Infinity;
     this.braking = braking;
     this.boosting = boosting;
+    this.surging = surging;
     this.racing = racing;
     this.refreshEngine();
   }
@@ -169,6 +171,21 @@ export class RaceAudio {
     } else if (cue === "boost") {
       this.tone(180, 980, at, 0.38, 0.12, "triangle");
       this.noiseBurst(at, 0.42, 0.075, 2_800, "bandpass");
+    } else if (cue === "slingshot") {
+      this.tone(320, 1_120, at, 0.24, 0.1, "triangle");
+      this.tone(640, 1_480, at + 0.05, 0.2, 0.06, "sine");
+      this.noiseBurst(at, 0.26, 0.06, 3_600, "bandpass");
+    } else if (cue === "apex-exit") {
+      this.tone(587.33, 880, at, 0.12, 0.09, "triangle");
+      this.tone(880, 1_318.5, at + 0.07, 0.2, 0.08, "sine");
+    } else if (cue === "launch-boost") {
+      this.tone(160, 820, at, 0.28, 0.13, "sawtooth");
+      this.tone(523.25, 1_046.5, at + 0.06, 0.28, 0.09, "triangle");
+      this.noiseBurst(at, 0.3, 0.08, 2_200, "bandpass");
+    } else if (cue === "shield-deflect") {
+      this.tone(523.25, 1_568, at, 0.18, 0.12, "triangle");
+      this.tone(1_046.5, 2_093, at + 0.06, 0.24, 0.08, "sine");
+      this.noiseBurst(at, 0.14, 0.06, 4_500, "highpass");
     } else if (cue === "deslot-warning" || cue === "hazard-warning") {
       const hz = cue === "deslot-warning" ? 540 : 392;
       this.tone(hz, hz * 0.88, at, 0.09, 0.1, "triangle");
@@ -201,6 +218,14 @@ export class RaceAudio {
   playMenu(): void {
     if (this.context === null || this.context.state !== "running" || this.settings.muted) return;
     this.tone(880, 1_176, this.context.currentTime, 0.055, 0.055, "triangle");
+  }
+
+  /** Crisp slot-pin click + electric brush zip when snapping across lanes. */
+  playLaneSnap(): void {
+    if (this.context === null || this.context.state !== "running" || this.settings.muted) return;
+    const at = this.context.currentTime;
+    this.tone(420, 660, at, 0.045, 0.045, "triangle");
+    this.noiseBurst(at, 0.04, 0.032, 3_400, "bandpass");
   }
 
   dispose(): void {
@@ -290,7 +315,7 @@ export class RaceAudio {
     if (at - this.lastEngineUpdate < 1 / 30) return;
     this.lastEngineUpdate = at;
     const speed = this.speedRatio;
-    const boost = this.boosting ? 1 : 0;
+    const boost = this.boosting ? 1 : this.surging ? 0.55 : 0;
     this.engineGain.gain.setTargetAtTime(this.racing ? 1 : 0, at, this.racing ? 0.12 : 0.055);
     this.motor!.frequency.setTargetAtTime(78 + speed * 310 + boost * 44, at, 0.065);
     this.whine!.frequency.setTargetAtTime(230 + speed * 1_120 + boost * 170, at, 0.09);

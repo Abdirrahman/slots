@@ -23,7 +23,7 @@ import {
   type ServerRaceEventsMessage,
   type ServerSnapshotMessage as ProtocolSnapshotMessage,
 } from "./protocol";
-import { CRASH_CAUSES, PROVISIONAL_CORNERING, PROVISIONAL_DURATIONS, PROVISIONAL_POWER_UPS, TICKS_PER_SECOND, automaticSpeedTarget, type CarState, type LaneChangeDirection, type LaneIndex, type RaceEvent, type RaceState } from "./race";
+import { CRASH_CAUSES, PROVISIONAL_CORNERING, PROVISIONAL_DURATIONS, PROVISIONAL_DYNAMICS, PROVISIONAL_POWER_UPS, TICKS_PER_SECOND, automaticSpeedTarget, type CarState, type LaneChangeDirection, type LaneIndex, type RaceEvent, type RaceState } from "./race";
 import type { RoomSnapshot } from "./room";
 import { isRacingCarAssetId } from "./racing-assets";
 import { interpolateCarMotion, lanePosition, sampleTrackPose, type CarMotion, type TrackPose } from "./presentation";
@@ -254,6 +254,17 @@ function isRaceEvent(value: unknown): value is RaceEvent {
       && (value.chargesRemaining as number) < PROVISIONAL_POWER_UPS.maximumBoostCharges;
     case "deslot_warning": return hasExactKeys(value, [...timed, "carId", "cornerId"])
       && isPlayerId(value.carId) && stableSourceId(value.cornerId);
+    case "slingshot_activated": return hasExactKeys(value, [...timed, "carId", "ticks"])
+      && isPlayerId(value.carId) && isPositiveSafeInteger(value.ticks)
+      && (value.ticks as number) <= PROVISIONAL_DYNAMICS.slingshotMaxTicks;
+    case "apex_exit": return hasExactKeys(value, [...timed, "carId", "cornerId", "streak", "bonusBoost"])
+      && isPlayerId(value.carId) && stableSourceId(value.cornerId)
+      && isPositiveSafeInteger(value.streak) && (value.streak as number) <= PROVISIONAL_DYNAMICS.maxFlowStreak
+      && typeof value.bonusBoost === "boolean";
+    case "launch_boost": return hasExactKeys(value, [...timed, "carId", "quality"])
+      && isPlayerId(value.carId) && (value.quality === "good" || value.quality === "perfect");
+    case "shield_deflect": return hasExactKeys(value, [...timed, "carId", "sourceId"])
+      && isPlayerId(value.carId) && stableSourceId(value.sourceId);
     default: return false;
   }
 }
@@ -404,7 +415,8 @@ function isValidRace(value: unknown, roomConfiguration: Record<string, unknown>)
   if (!value.cars.every((car) => {
     if (!isValidCar(car, trackLength, checkpointCount, laps) || carIds.has(car.id as string)) return false;
     if ((value.configuration as Record<string, unknown>).rules !== undefined && (
-      ["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown"].some((key) => car[key] === undefined)
+      ["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
+        "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak"].some((key) => car[key] === undefined)
       || (car.boostCharges as number) > 2 || (car.boostCharges as number) + (car.shieldCharges as number) + (car.mineCharges as number) > 3
       || (car.lastPickupTick as number) > (value.tick as number)
     )) return false;
@@ -564,14 +576,20 @@ function isValidCar(
     "crashRecoveryTicksRemaining", "ghost", "ghostMinimumTicksRemaining",
     "shieldTicksRemaining", "boostTicksRemaining", "boostCharges", "deslotPressure", "drafting",
     "respawnProgress",
-    ...["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown"].filter((key) => value[key] !== undefined),
+    ...["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
+      "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak"].filter((key) => value[key] !== undefined),
   ])) return false;
   if (["shieldCharges", "mineCharges"].some((key) => value[key] !== undefined && (!isNonNegativeSafeInteger(value[key]) || (value[key] as number) > 1))
     || value.travelled !== undefined && !isNonNegativeFinite(value.travelled)
     || value.lastPickupTravel !== undefined && (typeof value.lastPickupTravel !== "number" || !Number.isFinite(value.lastPickupTravel) || value.lastPickupTravel < -trackLength || value.lastPickupTravel > (value.travelled as number))
     || value.lastPickupTick !== undefined && (!Number.isSafeInteger(value.lastPickupTick) || (value.lastPickupTick as number) < -300)
     || value.bargeTicks !== undefined && (!isNonNegativeSafeInteger(value.bargeTicks) || (value.bargeTicks as number) > 12)
-    || value.bargeCooldown !== undefined && (!isNonNegativeSafeInteger(value.bargeCooldown) || (value.bargeCooldown as number) > 90)) return false;
+    || value.bargeCooldown !== undefined && (!isNonNegativeSafeInteger(value.bargeCooldown) || (value.bargeCooldown as number) > 90)
+    || value.draftCharge !== undefined && !isFiniteRange(value.draftCharge, 0, 1, true)
+    || value.slingshotTicks !== undefined && (!isNonNegativeSafeInteger(value.slingshotTicks) || (value.slingshotTicks as number) > PROVISIONAL_DYNAMICS.slingshotMaxTicks)
+    || value.apexCharge !== undefined && !isFiniteRange(value.apexCharge, 0, 1, true)
+    || value.apexTicks !== undefined && (!isNonNegativeSafeInteger(value.apexTicks) || (value.apexTicks as number) > PROVISIONAL_DYNAMICS.apexMaxTicks)
+    || value.flowStreak !== undefined && (!isNonNegativeSafeInteger(value.flowStreak) || (value.flowStreak as number) > PROVISIONAL_DYNAMICS.maxFlowStreak)) return false;
   const transition = value.laneTransition;
   const contact = value.ordinaryContact;
   const validTransition = transition === null || (

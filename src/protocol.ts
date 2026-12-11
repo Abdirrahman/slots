@@ -9,11 +9,12 @@ import {
   MIN_ROOM_CODE_LENGTH,
   type BotDifficulty,
 } from "./multiplayer-config";
+import { isPlayableTrackId, type PlayableTrackId } from "./authored-track";
 import type { IdentifiedRaceEvent } from "./feedback";
 import type { RaceConfiguration, LaneChangeDirection } from "./race";
 import { isRacingCarAssetId } from "./racing-assets";
 
-export const PROTOCOL_VERSION = 10 as const;
+export const PROTOCOL_VERSION = 11 as const;
 
 interface CommandBase {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -25,6 +26,7 @@ export interface CreateRoomCommand extends CommandBase {
   readonly name: string;
   readonly configuration?: RaceConfiguration;
   readonly carAssetId?: string;
+  readonly trackId?: PlayableTrackId;
 }
 
 export interface CreateSoloRaceCommand extends CommandBase {
@@ -32,6 +34,7 @@ export interface CreateSoloRaceCommand extends CommandBase {
   readonly name: string;
   readonly configuration?: RaceConfiguration;
   readonly carAssetId?: string;
+  readonly trackId?: PlayableTrackId;
   readonly botCount: number;
   readonly botDifficulty: BotDifficulty;
 }
@@ -151,12 +154,12 @@ export function parseClientCommand(data: string | Uint8Array): ClientCommand {
 
   switch (value.type) {
     case "create_room":
-      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", ...configurationKeys(value), ...carSelectionKeys(value)]);
+      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", ...configurationKeys(value), ...carSelectionKeys(value), ...trackSelectionKeys(value)]);
       requireGuestName(value.name);
       if (isObject(value.configuration) && value.configuration.rules === "trial") fail("Time Trial must be created as a solo race");
       return value as unknown as CreateRoomCommand;
     case "create_solo_race":
-      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", "botCount", "botDifficulty", ...configurationKeys(value), ...carSelectionKeys(value)]);
+      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", "botCount", "botDifficulty", ...configurationKeys(value), ...carSelectionKeys(value), ...trackSelectionKeys(value)]);
       requireGuestName(value.name);
       if (!Number.isInteger(value.botCount) || (value.botCount as number) < (isObject(value.configuration) && value.configuration.rules === "trial" ? 0 : 1) || (value.botCount as number) > MAX_CONFIGURED_BOTS) {
         fail(`Bot count must be an integer from 1 to ${MAX_CONFIGURED_BOTS}`);
@@ -216,6 +219,12 @@ function carSelectionKeys(value: Record<string, unknown>): string[] {
   if (value.carAssetId === undefined) return [];
   if (!isRacingCarAssetId(value.carAssetId)) fail("Car selection is invalid");
   return ["carAssetId"];
+}
+
+function trackSelectionKeys(value: Record<string, unknown>): string[] {
+  if (value.trackId === undefined) return [];
+  if (!isPlayableTrackId(value.trackId)) fail("Track selection is invalid");
+  return ["trackId"];
 }
 
 function requireExactKeys(value: Record<string, unknown>, expected: readonly string[]): void {

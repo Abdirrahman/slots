@@ -67,6 +67,8 @@ export interface InputCommand extends CommandBase {
   readonly useShield?: true;
   readonly useMine?: true;
   readonly barge?: true;
+  readonly jump?: true;
+  readonly zap?: true;
 }
 
 export interface RematchCommand extends CommandBase {
@@ -185,7 +187,7 @@ export function parseClientCommand(data: string | Uint8Array): ClientCommand {
         "protocolVersion", "type", "seq", "raceId",
         ...(value.laneChange === undefined ? [] : ["laneChange"]),
         ...(value.useBoost === undefined ? [] : ["useBoost"]),
-        ...["throttle", "brake", "useShield", "useMine", "barge"].filter((key) => value[key] !== undefined),
+        ...["throttle", "brake", "useShield", "useMine", "barge", "jump", "zap"].filter((key) => value[key] !== undefined),
       ]);
       requireRaceId(value.raceId);
       if (value.laneChange !== undefined && value.laneChange !== -1 && value.laneChange !== 1) {
@@ -196,7 +198,7 @@ export function parseClientCommand(data: string | Uint8Array): ClientCommand {
       if (value.useBoost !== undefined && value.useBoost !== true) fail("Boost intent must be true when present");
       if (value.throttle !== undefined && (typeof value.throttle !== "number" || !Number.isFinite(value.throttle) || value.throttle < 0 || value.throttle > 1)) fail("Throttle must be between zero and one");
       if (value.brake !== undefined && typeof value.brake !== "boolean") fail("Brake must be a boolean");
-      for (const key of ["useShield", "useMine", "barge"]) if (value[key] !== undefined && value[key] !== true) fail("Item intent must be true");
+      for (const key of ["useShield", "useMine", "barge", "jump", "zap"]) if (value[key] !== undefined && value[key] !== true) fail("Item intent must be true");
       return value as unknown as InputCommand;
     case "rematch":
       requireExactKeys(value, ["protocolVersion", "type", "seq", "raceId", ...configurationKeys(value)]);

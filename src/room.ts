@@ -133,6 +133,8 @@ interface RaceSeatControl {
   pendingShield: boolean;
   pendingMine: boolean;
   pendingBarge: boolean;
+  pendingJump: boolean;
+  pendingZap: boolean;
   countdownRevTicks: number;
   lastSequence: number;
   lastInputServerTick: number;
@@ -143,7 +145,7 @@ interface RaceSeatControl {
   bestTimeEligible: boolean;
 }
 
-type InputIntent = Pick<InputCommand, "raceId" | "seq" | "laneChange" | "useBoost" | "throttle" | "brake" | "useShield" | "useMine" | "barge">;
+type InputIntent = Pick<InputCommand, "raceId" | "seq" | "laneChange" | "useBoost" | "throttle" | "brake" | "useShield" | "useMine" | "barge" | "jump" | "zap">;
 
 export class Room {
   readonly code: string;
@@ -383,6 +385,8 @@ export class Room {
     if (input.useShield) control.pendingShield = true;
     if (input.useMine) control.pendingMine = true;
     if (input.barge) control.pendingBarge = true;
+    if (input.jump) control.pendingJump = true;
+    if (input.zap) control.pendingZap = true;
     control.lastSequence = input.seq;
     control.lastInputServerTick = this.serverTick;
     this.version += 1;
@@ -489,10 +493,13 @@ export class Room {
             ...(control.pendingShield ? { useShield: true } : {}),
             ...(control.pendingMine ? { useMine: true } : {}),
             ...(control.pendingBarge ? { barge: true } : {}),
+            ...(control.pendingJump ? { jump: true } : {}),
+            ...(control.pendingZap ? { zap: true } : {}),
           };
         control.pendingLaneChange = undefined;
         control.pendingBoost = false;
         control.pendingShield = false; control.pendingMine = false; control.pendingBarge = false;
+        control.pendingJump = false; control.pendingZap = false;
       }
       if (this.soloConfigurationValue !== null) {
         const profile = BOT_DIFFICULTY_PROFILES[this.soloConfigurationValue.botDifficulty];
@@ -677,6 +684,7 @@ export class Room {
 function newControl(serverTick: number): RaceSeatControl {
   return { controller: "human", pendingLaneChange: undefined, bufferedLaneChange: undefined,
     bufferedLaneChangeTick: 0, pendingBoost: false, throttle: 0, brake: false, pendingShield: false, pendingMine: false, pendingBarge: false,
+    pendingJump: false, pendingZap: false,
     countdownRevTicks: 0, lastSequence: -1,
     lastInputServerTick: serverTick, takeoverPending: false, reclaimPending: false,
     reclaimCheckpointId: null, reclaimReady: false, bestTimeEligible: true };
@@ -703,6 +711,7 @@ function clearControl(control: RaceSeatControl): void {
   control.pendingBoost = false;
   control.throttle = 0; control.brake = false;
   control.pendingShield = false; control.pendingMine = false; control.pendingBarge = false;
+  control.pendingJump = false; control.pendingZap = false;
   control.countdownRevTicks = 0;
 }
 

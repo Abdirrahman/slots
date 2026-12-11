@@ -121,12 +121,12 @@ function upgradeMaterial(material: THREE.Material): THREE.Material {
       emissive: cloned.emissive.clone(),
       emissiveMap: cloned.emissiveMap,
       emissiveIntensity: cloned.emissiveIntensity,
-      roughness: isGlass ? 0.08 : 0.22,
+      roughness: isGlass ? 0.16 : 0.25,
       metalness: isGlass ? 0.16 : 0.32,
       clearcoat: 1.0,
-      clearcoatRoughness: isGlass ? 0.04 : 0.09,
-      reflectivity: 0.95,
-      envMapIntensity: isGlass ? 1.65 : 1.32,
+      clearcoatRoughness: isGlass ? 0.16 : 0.18,
+      reflectivity: 0.92,
+      envMapIntensity: isGlass ? 1.45 : 1.25,
       side: cloned.side,
     });
     cloned.dispose();
@@ -264,7 +264,7 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
           vLocal = position;
           vec4 world = modelMatrix * vec4(position, 1.0);
           vPosition = world.xyz;
-          vNormal = normalize(mat3(modelMatrix) * normal);
+          vNormal = mat3(modelMatrix) * normal;
           gl_Position = projectionMatrix * viewMatrix * world;
         }`,
       fragmentShader: `
@@ -274,7 +274,11 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
         varying vec3 vPosition;
         varying vec3 vLocal;
         void main() {
-          float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(cameraPosition - vPosition))), 2.3);
+          vec3 n = vNormal / max(length(vNormal), 0.0001);
+          vec3 diff = cameraPosition - vPosition;
+          vec3 v = diff / max(length(diff), 0.0001);
+          float fres = clamp(1.0 - abs(dot(n, v)), 0.0, 1.0);
+          float rim = fres * fres;
           float scan = 0.55 + 0.45 * sin(vLocal.y * 22.0 - time * 9.0);
           float grid = 0.65 + 0.35 * sin(vLocal.x * 18.0 + time * 4.0) * cos(vLocal.z * 14.0 - time * 3.0);
           float alpha = clamp(rim * 0.62 * scan * grid + 0.06, 0.0, 0.85);
@@ -288,7 +292,7 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
   shieldShell.visible = false;
   car.add(shieldShell);
 
-  // Plasma Barge front ram wedge (readable energy bumper during barge windup + active strike)
+  // Plasma Barge ram / side-shove aura
   const bargeWedge = new THREE.Mesh(
     new THREE.CylinderGeometry(0.68, 0.88, 0.48, 12, 1, true, -Math.PI * 0.42, Math.PI * 0.84),
     new THREE.MeshBasicMaterial({
@@ -300,6 +304,21 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
   bargeWedge.position.set(0, 0.32, halfLen * 0.72);
   bargeWedge.visible = false;
   car.add(bargeWedge);
+
+  // Electric Lane-Lock stun arc cage (visible when hit by a GrooveRider Rail Zap)
+  const laneLockRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.76, 0.036, 8, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xb77dff, transparent: true, opacity: 0.84,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }),
+  );
+  laneLockRing.name = "lane-lock-effect";
+  laneLockRing.rotation.x = Math.PI / 2;
+  laneLockRing.scale.set(0.95, 1.38, 1);
+  laneLockRing.position.y = 0.42;
+  laneLockRing.visible = false;
+  car.add(laneLockRing);
 
   // Dual-layer plasma exhaust (outer envelope + white-hot inner core)
   const boostOuter = new THREE.Mesh(
@@ -347,9 +366,10 @@ export interface CarVisualUpdate {
   readonly elapsedSeconds: number;
   readonly reducedMotion: boolean;
   readonly headlightStrength: number;
+  readonly hideCloseEffects?: boolean;
 }
 
-/** Updates dynamic lights, clearcoat/transparency, plasma plumes, shield shader, and suspension physics. */
+/** Updates dynamic lights, clearcoat/transparency, jump arc, fishtail drift, plasma plumes, shield, and suspension physics. */
 export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVisualUpdate): void {
   const model = car.children[0]!;
   const recovering = state.crashRecoveryTicksRemaining > 0;
@@ -358,35 +378,59 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
   const slingshotting = (state.slingshotTicks ?? 0) > 0;
   const apexSurging = (state.apexTicks ?? 0) > 0;
   const barging = (state.bargeTicks ?? 0) > 0;
-  const bargeArmed = barging && (state.bargeTicks ?? 0) <= 6;
-  const deslotting = state.deslotPressure > 0;
+  const boostRamming = barging && boosting;
+  const sideBarging = barging && !boosting;
+  const bargeArmed = boostRamming && (state.bargeTicks ?? 0) <= 6;
+  const jumpTicks = state.jumpTicks ?? 0;
+  const airborne = active && jumpTicks > 0;
+  const laneLocked = active && (state.laneLockTicks ?? 0) > 0;
+  const deslotting = state.deslotPressure > 0 && !airborne;
+  const closeHidden = opts.hideCloseEffects === true;
 
-  // Suspension micro-physics: lane lean, yaw snap, pitch squat/dive, corner-limit shudder
+  // Parabolic GrooveRider Slot Jump height (17 ticks -> ~1.38u peak height)
+  const jumpProgress = airborne ? Math.min(1, Math.max(0, 1 - jumpTicks / 17)) : 0;
+  const jumpHeight = airborne ? Math.sin(jumpProgress * Math.PI) * 1.38 : 0;
+
+  // Suspension micro-physics + progressive GrooveRider corner fishtail drift + jump takeoff pitch
   if (!opts.reducedMotion) {
     const trans = state.laneTransition;
     const snapWave = trans === null ? 0 : Math.sin(trans.progress * Math.PI);
     const snapDir = trans === null ? 0 : trans.to - trans.from;
     const laneLean = snapDir * snapWave * -0.135;
     const laneYaw = snapDir * snapWave * (trans?.phase === "returning" ? -0.14 : 0.14);
-    const cornerJitter = deslotting ? Math.sin(opts.elapsedSeconds * 58) * Math.min(0.055, state.deslotPressure * 0.14) : 0;
-    model.rotation.z = THREE.MathUtils.lerp(model.rotation.z, laneLean + cornerJitter, 1 - Math.exp(-18 * opts.frameSeconds));
-    model.rotation.y = THREE.MathUtils.lerp(model.rotation.y, laneYaw, 1 - Math.exp(-18 * opts.frameSeconds));
+    const sideJolt = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.24 : 0;
+    // GrooveRider fishtail: rear swings progressively around the front slot pin as deslotPressure climbs
+    const pressureFrac = Math.min(1, state.deslotPressure / 0.45);
+    const fishtailSign = state.lane >= 2 ? 1 : -1;
+    const fishtailYaw = deslotting
+      ? fishtailSign * (pressureFrac * 0.34 + Math.sin(opts.elapsedSeconds * 44) * pressureFrac * 0.06)
+      : 0;
+    const cornerJitter = deslotting ? Math.sin(opts.elapsedSeconds * 58) * Math.min(0.06, state.deslotPressure * 0.15) : 0;
+    model.rotation.z = THREE.MathUtils.lerp(model.rotation.z, laneLean + cornerJitter + sideJolt, 1 - Math.exp(-18 * opts.frameSeconds));
+    model.rotation.y = THREE.MathUtils.lerp(model.rotation.y, laneYaw + fishtailYaw, 1 - Math.exp(-16 * opts.frameSeconds));
     const speedDelta = opts.previousSpeed - state.speed;
     const surgeSquat = boosting ? -0.032 : (slingshotting || apexSurging) ? -0.022 : 0;
-    const targetPitch = Math.max(-0.042, Math.min(0.055, speedDelta * 0.045 + surgeSquat));
-    model.rotation.x = THREE.MathUtils.lerp(model.rotation.x, targetPitch, 1 - Math.exp(-14 * opts.frameSeconds));
-    model.position.y = recovering ? Math.abs(Math.sin(opts.elapsedSeconds * 14)) * 0.24 : 0;
+    const jumpPitch = airborne ? -0.26 * Math.cos(jumpProgress * Math.PI) : 0;
+    const targetPitch = airborne
+      ? jumpPitch
+      : Math.max(-0.042, Math.min(0.055, speedDelta * 0.045 + surgeSquat));
+    model.rotation.x = THREE.MathUtils.lerp(model.rotation.x, targetPitch, 1 - Math.exp(-15 * opts.frameSeconds));
+    model.position.y = recovering ? Math.abs(Math.sin(opts.elapsedSeconds * 14)) * 0.24 : jumpHeight;
   } else {
     model.rotation.set(0, 0, 0);
-    model.position.y = 0;
+    model.position.y = jumpHeight;
   }
 
-  // Ground contact shadow
-  car.getObjectByName("contact-shadow-effect")!.visible = !state.ghost && !recovering;
+  // Ground contact shadow stays pinned to the slot track and shrinks/fades with jump altitude
+  const contactShadow = car.getObjectByName("contact-shadow-effect") as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  contactShadow.visible = !state.ghost && !recovering;
+  const shadowScale = Math.max(0.55, 1 - jumpHeight * 0.24);
+  contactShadow.scale.set(shadowScale, shadowScale, 1);
+  contactShadow.material.opacity = Math.max(0.22, 0.66 - jumpHeight * 0.26);
 
   // Headlight beam pool + emissive lamps (scales with lighting mood and tunnel darkness)
   const headlightPool = car.getObjectByName("headlight-beam-effect") as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  headlightPool.visible = active && !state.ghost && opts.headlightStrength > 0.04;
+  headlightPool.visible = active && !state.ghost && !airborne && opts.headlightStrength > 0.04;
   headlightPool.material.opacity = opts.headlightStrength * (boosting ? 1.15 : 1);
   const headMats = car.userData.headlightMaterials as THREE.MeshStandardMaterial[] | undefined;
   if (headMats !== undefined) {
@@ -397,7 +441,7 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
   // Brake light glow pool + emissive taillights
   const brakePool = car.getObjectByName("brake-glow-effect") as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   const brakeIntensity = opts.braking ? 1 : deslotting ? 0.65 : 0;
-  brakePool.visible = active && !state.ghost && brakeIntensity > 0.02;
+  brakePool.visible = active && !state.ghost && !airborne && brakeIntensity > 0.02;
   brakePool.material.opacity = brakeIntensity * (0.38 + opts.headlightStrength * 0.45);
   const tailMats = car.userData.taillightMaterials as THREE.MeshStandardMaterial[] | undefined;
   if (tailMats !== undefined) {
@@ -405,9 +449,10 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
     for (const mat of tailMats) mat.emissiveIntensity = tailEmissive;
   }
 
-  // Copper braid electric arc under front slot guide
+  // Copper braid electric arc under front slot guide (only when grounded in the slot!)
   const braidArc = car.getObjectByName("braid-arc-effect") as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  const braidActive = active && !state.ghost && (deslotting || state.laneTransition !== null || boosting || slingshotting);
+  const braidActive = active && !state.ghost && !airborne && !closeHidden
+    && (deslotting || state.laneTransition !== null || boosting || slingshotting);
   braidArc.visible = braidActive;
   if (braidActive) {
     const flicker = opts.reducedMotion ? 0.7 : 0.45 + 0.55 * Math.abs(Math.sin(opts.elapsedSeconds * 47 + state.progress * 3));
@@ -415,12 +460,14 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
     braidArc.scale.setScalar(0.85 + flicker * 0.35);
   }
 
-  // Animated Fresnel hex shield dome + equatorial ring
-  const shieldVisible = state.shieldTicksRemaining > 0;
+  // Animated Fresnel hex shield dome + equatorial ring (tracks jumpHeight)
+  const shieldVisible = state.shieldTicksRemaining > 0 && !closeHidden;
   const shieldRing = car.getObjectByName("shield-effect")!;
   const shieldShell = car.getObjectByName("shield-shell-effect") as THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>;
   shieldRing.visible = shieldVisible;
   shieldShell.visible = shieldVisible;
+  shieldRing.position.y = 0.42 + jumpHeight;
+  shieldShell.position.y = 0.4 + jumpHeight;
   if (shieldVisible) {
     shieldShell.material.uniforms.time!.value = opts.elapsedSeconds;
     if (!opts.reducedMotion) {
@@ -430,14 +477,24 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
     }
   }
 
-  // Plasma barge ram wedge
+  // Plasma barge ram wedge / side-shove energy flare
   const bargeWedge = car.getObjectByName("barge-wedge-effect") as THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
-  bargeWedge.visible = barging && active;
+  bargeWedge.visible = barging && active && !closeHidden;
+  bargeWedge.position.y = 0.32 + jumpHeight;
   if (barging) {
-    bargeWedge.material.color.setHex(bargeArmed ? 0xfff3b0 : 0xff9a2e);
-    bargeWedge.material.opacity = bargeArmed ? 0.88 : 0.52;
-    const stretch = bargeArmed ? 1.24 : 0.95;
-    bargeWedge.scale.set(stretch, 1, stretch);
+    bargeWedge.material.color.setHex(sideBarging ? 0xffae42 : bargeArmed ? 0xfff3b0 : 0xff9a2e);
+    bargeWedge.material.opacity = sideBarging ? 0.8 : bargeArmed ? 0.88 : 0.52;
+    const stretch = sideBarging ? 1.32 : bargeArmed ? 1.24 : 0.95;
+    bargeWedge.scale.set(stretch, 1, sideBarging ? 0.85 : stretch);
+  }
+
+  // Electric Lane-Lock stun ring
+  const laneLockRing = car.getObjectByName("lane-lock-effect") as THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>;
+  laneLockRing.visible = laneLocked && !closeHidden;
+  laneLockRing.position.y = 0.42 + jumpHeight;
+  if (laneLocked && !opts.reducedMotion) {
+    laneLockRing.rotation.x = Math.PI / 2 + Math.sin(opts.elapsedSeconds * 16) * 0.14;
+    laneLockRing.material.opacity = 0.48 + 0.36 * Math.abs(Math.sin(opts.elapsedSeconds * 24));
   }
 
   // Dual-layer plasma exhaust (Boost > Barge > Slingshot > Apex Surge)
@@ -446,9 +503,11 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
   const showFlame = active && (boosting || slingshotting || apexSurging);
   boostOuter.visible = showFlame;
   boostCore.visible = showFlame;
+  boostOuter.position.y = 0.27 + jumpHeight;
+  boostCore.position.y = 0.27 + jumpHeight;
   if (showFlame) {
-    const flameColor = barging ? 0xffdd78 : boosting ? 0x52dcff : slingshotting ? 0x4df5c8 : 0xffbe42;
-    const baseScale = barging ? 1.48 : boosting ? 1.18 : slingshotting ? 0.96 : 0.82;
+    const flameColor = boostRamming ? 0xffdd78 : boosting ? 0x52dcff : slingshotting ? 0x4df5c8 : 0xffbe42;
+    const baseScale = boostRamming ? 1.48 : boosting ? 1.18 : slingshotting ? 0.96 : 0.82;
     const pulse = opts.reducedMotion ? 1 : 1 + Math.sin(opts.elapsedSeconds * 42) * 0.22;
     boostOuter.material.color.setHex(flameColor);
     boostOuter.scale.set(baseScale, baseScale * pulse, baseScale);

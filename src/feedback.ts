@@ -1,7 +1,7 @@
 import type { RaceEvent } from "./race";
 
-export type AudioCue = "checkpoint" | "lap" | "finish" | "collision" | "blocked" | "crash" | "respawn" | "ghost-end" | "pickup" | "shield" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning" | "slingshot" | "apex-exit" | "launch-boost" | "shield-deflect";
-export type VisualEffect = "ring" | "banner" | "bump" | "lane-return" | "sparks" | "respawn" | "ghost-clear" | "pickup" | "shield-pop" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning" | "slingshot" | "apex-exit" | "launch-boost" | "shield-deflect";
+export type AudioCue = "checkpoint" | "lap" | "finish" | "collision" | "blocked" | "crash" | "respawn" | "ghost-end" | "pickup" | "shield" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning" | "slingshot" | "apex-exit" | "launch-boost" | "shield-deflect" | "jump" | "side-barge" | "lane-locked" | "strip-boost";
+export type VisualEffect = "ring" | "banner" | "bump" | "lane-return" | "sparks" | "respawn" | "ghost-clear" | "pickup" | "shield-pop" | "impact" | "hazard-warning" | "hazard-active" | "hazard-hit" | "hazard-expire" | "boost" | "deslot-warning" | "slingshot" | "apex-exit" | "launch-boost" | "shield-deflect" | "jump" | "side-barge" | "lane-locked" | "strip-boost";
 
 export interface EventFeedback {
   readonly eventId: string;
@@ -17,7 +17,7 @@ export interface IdentifiedRaceEvent { readonly id: string; readonly event: Race
 /** Driver feedback includes both sides of contact, but excludes unrelated opponents. */
 export function raceEventInvolvesCar(event: RaceEvent, carId: string): boolean {
   return "carId" in event && (event.carId === carId
-    || event.type === "boosted_impact" && event.targetCarId === carId
+    || (event.type === "boosted_impact" || event.type === "side_barge" || event.type === "lane_locked") && event.targetCarId === carId
     || event.type === "ordinary_collision" && event.leadingCarId === carId);
 }
 
@@ -62,6 +62,10 @@ export function feedbackForEvent(identified: IdentifiedRaceEvent, reducedMotion:
       case "apex_exit": return [event.bonusBoost ? `Apex flow ×${event.streak} · +1 Boost!` : `Clean apex exit ×${event.streak}!`, "apex-exit", "apex-exit", 0.1, event.carId] as const;
       case "launch_boost": return [event.quality === "perfect" ? "Perfect launch!" : "Good launch!", "launch-boost", "launch-boost", event.quality === "perfect" ? 0.18 : 0.1, event.carId] as const;
       case "shield_deflect": return ["Perfect shield deflect!", "shield-deflect", "shield-deflect", 0.16, event.carId] as const;
+      case "jump_activated": return ["Slot jump!", "jump", "jump", 0.08, event.carId] as const;
+      case "side_barge": return ["Side barge!", "side-barge", "side-barge", 0.18, event.targetCarId] as const;
+      case "lane_locked": return ["Rail zap! Lane servo locked!", "lane-locked", "lane-locked", 0.16, event.targetCarId] as const;
+      case "strip_boost": return ["Boost strip overdrive!", "strip-boost", "strip-boost", 0.14, event.carId] as const;
     }
   })();
   return {

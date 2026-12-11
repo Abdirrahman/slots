@@ -186,6 +186,21 @@ export class RaceAudio {
       this.tone(523.25, 1_568, at, 0.18, 0.12, "triangle");
       this.tone(1_046.5, 2_093, at + 0.06, 0.24, 0.08, "sine");
       this.noiseBurst(at, 0.14, 0.06, 4_500, "highpass");
+    } else if (cue === "jump") {
+      this.tone(190, 740, at, 0.16, 0.12, "triangle");
+      this.tone(420, 960, at + 0.03, 0.12, 0.06, "sine");
+      this.noiseBurst(at, 0.1, 0.055, 2_600, "bandpass");
+    } else if (cue === "side-barge") {
+      this.tone(155, 58, at, 0.14, 0.18, "sawtooth");
+      this.noiseBurst(at, 0.12, 0.12, 1_450, "bandpass");
+    } else if (cue === "lane-locked") {
+      this.tone(920, 260, at, 0.18, 0.12, "sawtooth");
+      this.tone(1_480, 520, at + 0.05, 0.18, 0.08, "square");
+      this.noiseBurst(at, 0.18, 0.085, 4_800, "highpass");
+    } else if (cue === "strip-boost") {
+      this.tone(260, 1_240, at, 0.22, 0.11, "triangle");
+      this.tone(520, 1_680, at + 0.04, 0.2, 0.07, "sine");
+      this.noiseBurst(at, 0.22, 0.065, 3_400, "bandpass");
     } else if (cue === "deslot-warning" || cue === "hazard-warning") {
       const hz = cue === "deslot-warning" ? 540 : 392;
       this.tone(hz, hz * 0.88, at, 0.09, 0.1, "triangle");

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import WebSocket from "ws";
 import { DINING_TRACK, WORKSHOP_TRACK, isPlayableTrackId, trackById } from "../src/authored-track";
 import { BOT_DIFFICULTY_PROFILES, botInput } from "../src/bot";
@@ -7,15 +9,18 @@ import { PROTOCOL_VERSION, parseClientCommand } from "../src/protocol";
 import {
   PROVISIONAL_DURATIONS,
   PROVISIONAL_DYNAMICS,
+  PROVISIONAL_GROOVERIDER,
   SYNTHETIC_CIRCULAR_TRACK,
   advanceRace,
   applyLaunchBoosts,
   createRace,
+  gripLimit,
   raceCarProfile,
   upcomingCornerInfo,
   type RaceState,
   type Track,
 } from "../src/race";
+import { stripsForTrack } from "../src/track-strips";
 import { Room } from "../src/room";
 import { createGameServer } from "../src/server";
 
@@ -228,5 +233,177 @@ describe("gameplay dynamics overhaul", () => {
       socket?.terminate();
       await server.close();
     }
+  });
+});
+
+describe("GrooveRider PS2 mechanics & blackout safety", () => {
+  test("Slot Jump vaults over fixed obstacles, mines, and slower cars while blocking midair lane changes", () => {
+    const hazardTrack: Track = {
+      ...SYNTHETIC_CIRCULAR_TRACK,
+      fixedObstacles: [{ id: "crate", progress: 22, lane: 1 }],
+      hazardPlacementLocations: [{ id: "haz-1", progress: 24, allowedLanes: [1] }],
+    };
+    let state = clubRace(hazardTrack, [
+      { id: "jumper", lane: 1, progress: 20.5, speed: 18 },
+      { id: "blocker", lane: 1, progress: 25, speed: 4 },
+    ]);
+    state = {
+      ...state,
+      hazards: [{ id: "mine-0", locationId: "haz-1", progress: 24, lane: 1, phase: "active", ticksRemaining: 120 }],
+    };
+    // Trigger Jump on tick 0
+    const launch = advanceRace(state, { jumper: { throttle: 1, jump: true }, blocker: { throttle: 0 } });
+    expect(launch.events.some((e) => e.type === "jump_activated" && e.carId === "jumper")).toBe(true);
+    state = launch.state;
+    const jumper0 = state.cars.find((c) => c.id === "jumper")!;
+    expect(jumper0.jumpTicks).toBe(PROVISIONAL_GROOVERIDER.jumpTicks);
+    expect(jumper0.jumpCooldown).toBe(PROVISIONAL_GROOVERIDER.jumpCooldownTicks);
+
+    // Midair: attempt lane change (must be ignored) and sail cleanly past obstacle, active mine, and slower car
+    let crashed = false;
+    let collided = false;
+    for (let tick = 0; tick < 16; tick++) {
+      const step = advanceRace(state, { jumper: { throttle: 1, laneChange: 1 }, blocker: { throttle: 0 } });
+      state = step.state;
+      if (step.events.some((e) => e.type === "crash" && e.carId === "jumper")) crashed = true;
+      if (step.events.some((e) => e.type === "ordinary_collision" && e.carId === "jumper")) collided = true;
+    }
+    const after = state.cars.find((c) => c.id === "jumper")!;
+    expect(crashed).toBe(false);
+    expect(collided).toBe(false);
+    expect(after.lane).toBe(1);
+    expect(after.laneTransition).toBeNull();
+    expect(after.progress).toBeGreaterThan(26);
+  });
+
+  test("Landing from a Slot Jump overspeed inside a corner adds deslot pressure", () => {
+    const cornerTrack: Track = {
+      ...SYNTHETIC_CIRCULAR_TRACK,
+      corners: [{ id: "tight-turn", fromProgress: 10, toProgress: 70, laneSpeedLimits: [18, 16, 14, 12] }],
+    };
+    let state = clubRace(cornerTrack, [{ id: "racer", lane: 0, progress: 20, speed: 18 }]);
+    state = { ...state, cars: [{ ...state.cars[0]!, jumpTicks: 1, jumpCooldown: 40 }] };
+    const landing = advanceRace(state, { racer: { throttle: 1 } });
+    const landed = landing.state.cars[0]!;
+    expect(landed.jumpTicks).toBe(0);
+    expect(landed.deslotPressure).toBeGreaterThanOrEqual(PROVISIONAL_GROOVERIDER.jumpLandingCornerPenalty);
+  });
+
+  test("Side-Barge shoves an adjacent wheel-to-wheel rival outward, scrubs speed, and respects Shield", () => {
+    const state = clubRace(SYNTHETIC_CIRCULAR_TRACK, [
+      { id: "barger", lane: 1, progress: 30, speed: 17 },
+      { id: "rival", lane: 2, progress: 31.2, speed: 17 },
+    ]);
+    const shove = advanceRace(state, { barger: { throttle: 1, barge: true }, rival: { throttle: 1 } });
+    expect(shove.events.some((e) => e.type === "side_barge" && e.carId === "barger" && e.targetCarId === "rival" && e.direction === 1)).toBe(true);
+    const rival = shove.state.cars.find((c) => c.id === "rival")!;
+    const barger = shove.state.cars.find((c) => c.id === "barger")!;
+    expect(rival.laneTransition?.to).toBe(3);
+    expect(rival.speed).toBeLessThan(16.5);
+    expect(barger.voltCharge).toBeGreaterThanOrEqual(PROVISIONAL_GROOVERIDER.voltPerSideBarge);
+
+    // Shielded rival blocks the Side-Barge cleanly
+    const shieldedState: RaceState = {
+      ...state,
+      cars: state.cars.map((c) => c.id === "rival" ? { ...c, shieldTicksRemaining: PROVISIONAL_DURATIONS.shieldTicks - 3 } : c),
+    };
+    const deflected = advanceRace(shieldedState, { barger: { throttle: 1, barge: true }, rival: { throttle: 1 } });
+    expect(deflected.events.some((e) => e.type === "shield_deflect" && e.carId === "rival")).toBe(true);
+    expect(deflected.state.cars.find((c) => c.id === "rival")!.laneTransition).toBeNull();
+  });
+
+  test("Volt Gauge charges on Volt strips, fires Rail Zap to lock rival lanes, and can be dodged by Jumping", () => {
+    const voltStrip = stripsForTrack(DINING_TRACK).find((s) => s.kind === "volt")!;
+    let state = clubRace(DINING_TRACK, [
+      { id: "zapper", lane: voltStrip.lane, progress: voltStrip.fromProgress + 1, speed: 16 },
+      { id: "target", lane: 1, progress: voltStrip.fromProgress + 12, speed: 16 },
+    ]);
+    // Ride Volt strip from 20% (after a boost pad / apex exit) until 100% full
+    state = { ...state, cars: state.cars.map((c) => c.id === "zapper" ? { ...c, voltCharge: 20 } : c) };
+    for (let tick = 0; tick < 40; tick++) {
+      state = advanceRace(state, { zapper: { throttle: 1 }, target: { throttle: 1 } }).state;
+    }
+    expect(state.cars.find((c) => c.id === "zapper")!.voltCharge).toBe(PROVISIONAL_GROOVERIDER.voltMax);
+
+    // Fire Rail Zap -> locks target's lane servo for 90 ticks
+    const zapped = advanceRace(state, { zapper: { throttle: 1, zap: true }, target: { throttle: 1 } });
+    expect(zapped.events.some((e) => e.type === "lane_locked" && e.carId === "zapper" && e.targetCarId === "target")).toBe(true);
+    expect(zapped.state.cars.find((c) => c.id === "zapper")!.voltCharge).toBe(0);
+    expect(zapped.state.cars.find((c) => c.id === "target")!.laneLockTicks).toBe(PROVISIONAL_GROOVERIDER.railZapLockTicks);
+
+    // Locked target cannot change lanes
+    const blocked = advanceRace(zapped.state, { zapper: { throttle: 1 }, target: { throttle: 1, laneChange: 1 } });
+    expect(blocked.state.cars.find((c) => c.id === "target")!.laneTransition).toBeNull();
+
+    // Airborne target cleanly dodges the Rail Zap
+    const dodgeReady: RaceState = {
+      ...state,
+      cars: state.cars.map((c) => c.id === "target" ? { ...c, jumpTicks: 10 } : c),
+    };
+    const dodged = advanceRace(dodgeReady, { zapper: { throttle: 1, zap: true }, target: { throttle: 1 } });
+    expect(dodged.events.some((e) => e.type === "lane_locked")).toBe(false);
+    expect(dodged.state.cars.find((c) => c.id === "target")!.laneLockTicks).toBe(0);
+  });
+
+  test("Boost and Magnet track strips grant overdrive bursts and +20% corner grip", () => {
+    const boostStrip = stripsForTrack(DINING_TRACK).find((s) => s.kind === "boost")!;
+    const boostState = clubRace(DINING_TRACK, [
+      { id: "racer", lane: boostStrip.lane, progress: boostStrip.fromProgress - 0.25, speed: 18 },
+    ]);
+    const hit = advanceRace(boostState, { racer: { throttle: 1 } });
+    expect(hit.events.some((e) => e.type === "strip_boost" && e.carId === "racer" && e.stripId === boostStrip.id)).toBe(true);
+    expect(hit.state.cars[0]!.slingshotTicks).toBeGreaterThanOrEqual(PROVISIONAL_GROOVERIDER.boostStripSlingshotTicks);
+    expect(hit.state.cars[0]!.voltCharge).toBeGreaterThanOrEqual(PROVISIONAL_GROOVERIDER.voltPerBoostStrip);
+
+    const magnetStrip = stripsForTrack(DINING_TRACK).find((s) => s.kind === "magnet")!;
+    const onMagnet = clubRace(DINING_TRACK, [
+      { id: "racer", lane: magnetStrip.lane, progress: magnetStrip.fromProgress + 5, speed: 14 },
+    ]);
+    const airborne = { ...onMagnet, cars: [{ ...onMagnet.cars[0]!, jumpTicks: 8 }] };
+    const boostedGrip = gripLimit(onMagnet, onMagnet.cars[0]!);
+    const baseGrip = gripLimit(airborne, airborne.cars[0]!);
+    expect(boostedGrip).toBeCloseTo(baseGrip * PROVISIONAL_GROOVERIDER.magnetGripMultiplier, 5);
+  });
+
+  test("Protocol accepts jump and zap inputs while rejecting non-true values", () => {
+    const cmd = parseClientCommand(JSON.stringify({
+      protocolVersion: PROTOCOL_VERSION,
+      type: "input",
+      seq: 5,
+      raceId: "race-1",
+      jump: true,
+      zap: true,
+    }));
+    expect(cmd.type).toBe("input");
+    expect(() => parseClientCommand(JSON.stringify({
+      protocolVersion: PROTOCOL_VERSION,
+      type: "input",
+      seq: 6,
+      raceId: "race-1",
+      jump: false,
+    }))).toThrow();
+  });
+
+  test("GLSL shaders and PBR composer stay free of AMD NaN/Inf blackout hazards", () => {
+    const srcDir = join(import.meta.dir, "..", "src");
+    const files = readdirSync(srcDir).filter((name) => name.endsWith(".ts"));
+    for (const file of files) {
+      const content = readFileSync(join(srcDir, file), "utf8");
+      const shaderMatches = [...content.matchAll(/(?:vertexShader|fragmentShader)\s*:\s*`([\s\S]*?)`/g)];
+      for (const match of shaderMatches) {
+        const glsl = match[1]!;
+        expect(glsl).not.toMatch(/\bpow\s*\(/);
+        expect(glsl).not.toMatch(/\bnormalize\s*\(/);
+      }
+    }
+    const carVisuals = readFileSync(join(srcDir, "car-visuals.ts"), "utf8");
+    const roughnessMatch = carVisuals.match(/clearcoatRoughness:\s*isGlass\s*\?\s*([0-9.]+)\s*:\s*([0-9.]+)/);
+    expect(roughnessMatch).not.toBeNull();
+    expect(Number(roughnessMatch![1])).toBeGreaterThanOrEqual(0.14);
+    expect(Number(roughnessMatch![2])).toBeGreaterThanOrEqual(0.14);
+
+    const mainTs = readFileSync(join(srcDir, "main.ts"), "utf8");
+    expect(mainTs).toContain("sanitizePass");
+    expect(mainTs).toContain("Math.max(1, canvas.clientWidth)");
   });
 });

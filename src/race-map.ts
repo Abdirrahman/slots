@@ -1,5 +1,6 @@
 import { sampleTrackPose, type TrackPose } from "./presentation";
 import type { CarState, HazardState, PowerUpOpportunityState, Track } from "./race";
+import { stripsForTrack } from "./track-strips";
 
 export interface RaceMapExtras {
   readonly pickups?: readonly PowerUpOpportunityState[];
@@ -52,6 +53,24 @@ export function createRaceMap(canvas: HTMLCanvasElement, track: Track) {
     }
     base.strokeStyle = "rgba(255, 162, 66, 0.72)";
     base.lineWidth = 3.2;
+    base.stroke();
+  }
+
+  // Electrified GrooveRider track strips (boost cyan, magnet emerald, volt gold)
+  for (const strip of stripsForTrack(track)) {
+    const span = ((strip.toProgress - strip.fromProgress) % track.length + track.length) % track.length;
+    base.beginPath();
+    for (let s = 0; s <= 16; s++) {
+      const p = sampleTrackPose(track, strip.fromProgress + (span * s) / 16, strip.lane);
+      const [x, y] = project(p);
+      if (s === 0) base.moveTo(x, y); else base.lineTo(x, y);
+    }
+    base.strokeStyle = strip.kind === "boost"
+      ? "rgba(78, 236, 255, 0.9)"
+      : strip.kind === "magnet"
+        ? "rgba(67, 240, 160, 0.85)"
+        : "rgba(255, 214, 74, 0.88)";
+    base.lineWidth = 2.6;
     base.stroke();
   }
 

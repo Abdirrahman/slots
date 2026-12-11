@@ -8,7 +8,7 @@
   <meta name="description" content="Miniature cars. Full-size rivalry. Race the Dining Table Run and Workshop Bench in Slots Racing.">
   <title>Slots Racing — Household Grand Prix</title>
 </head>
-<body data-phase="garage" data-boost="false" data-surge="false" data-risk="false" data-mood="golden">
+<body data-phase="garage" data-boost="false" data-surge="false" data-risk="false" data-locked="false" data-mood="golden">
   <main class="race-shell" aria-labelledby="race-title">
     <header class="masthead">
       <div class="brand-lockup">
@@ -118,7 +118,7 @@
 
     <section class="race-stage" aria-label="Race view">
       <div class="race-viewport">
-        <canvas id="race-canvas" tabindex="0" aria-disabled="true" aria-label="Chase view of the authoritative four-Lane Race. Use W or Up for throttle, S or Down to brake, A/D or Left/Right to change lanes. Space boosts, Q shields, E places a mine and F barges during boost."></canvas>
+        <canvas id="race-canvas" tabindex="0" aria-disabled="true" aria-label="Chase view of the authoritative four-Lane Race. Use W or Up for throttle, S or Down to brake, A/D or Left/Right to change lanes. Space boosts, Shift jumps, F barges, X fires Rail Zap, Q shields, and E places a mine."></canvas>
         <canvas id="speed-lines" class="speed-lines" aria-hidden="true"></canvas>
         <div class="stage-vignette" aria-hidden="true"></div>
         <div id="asset-status" class="asset-status" role="status"><span>Loading the circuits and cars…</span><button id="asset-retry" type="button" hidden>Retry loading</button></div>
@@ -150,11 +150,16 @@
         <aside class="race-meters" aria-label="Race gaps and active effects">
           <div class="race-gaps"><p class="gap-line"><span>Ahead</span><strong id="gap-ahead-value">—</strong></p><p class="gap-line"><span>Behind</span><strong id="gap-behind-value">—</strong></p></div>
           <p class="boost-meter" id="boost-meter" data-charges="0"><span>Boost reserve</span><strong id="boost-value">0 / 3</strong></p>
+          <div id="volt-meter" class="volt-meter" data-ready="false" data-target="false" hidden>
+            <div class="volt-head"><span>Volt Rail</span><strong id="volt-label">0%</strong></div>
+            <div class="volt-track"><span id="volt-fill"></span></div>
+          </div>
           <div id="slingshot-meter" class="slingshot-meter" data-ready="false" hidden>
             <div class="slingshot-head"><span>Slipstream</span><strong id="slingshot-label">Drafting…</strong></div>
             <div class="slingshot-track"><span id="slingshot-fill"></span></div>
           </div>
           <ul id="effect-list" class="effect-list" aria-label="Active effects"></ul>
+          <p id="lane-lock-warning" class="lane-lock-warning" role="status" hidden>Lane servo locked! Press Shift to jump hazards</p>
           <p id="deslot-warning" class="deslot-warning" role="status" hidden>Too much speed for this corner</p>
         </aside>
         <div id="launch-hud" class="launch-hud" hidden>
@@ -171,16 +176,18 @@
         <div class="traction-data"><span id="grip-value">Grip ready</span><meter id="grip-meter" min="0" max="1" low="0.3" high="0.75" optimum="0" value="0" aria-label="Grip pressure"></meter></div>
         <div id="item-dock" class="item-dock" aria-label="Tactical items">
           <div class="dock-slot" id="dock-boost" data-ready="false"><kbd>Space</kbd><b>Boost</b><span id="dock-boost-val">0/2</span></div>
+          <div class="dock-slot" id="dock-jump" data-ready="false"><kbd>Shift</kbd><b>Jump</b><span id="dock-jump-val">READY</span></div>
+          <div class="dock-slot" id="dock-barge" data-ready="false"><kbd>F</kbd><b>Barge</b><span id="dock-barge-val">READY</span></div>
+          <div class="dock-slot" id="dock-zap" data-ready="false"><kbd>X</kbd><b>Zap</b><span id="dock-zap-val">0%</span></div>
           <div class="dock-slot" id="dock-shield" data-ready="false"><kbd>Q</kbd><b>Shield</b><span id="dock-shield-val">0</span></div>
           <div class="dock-slot" id="dock-mine" data-ready="false"><kbd>E</kbd><b>Mine</b><span id="dock-mine-val">0</span></div>
-          <div class="dock-slot" id="dock-barge" data-ready="false"><kbd>F</kbd><b>Barge</b><span id="dock-barge-val">Boost</span></div>
         </div>
-        <span id="inventory-value" class="sr-only">Space Boost · Q Shield · E Mine · F Barge</span>
+        <span id="inventory-value" class="sr-only">Space Boost · Shift Jump · F Barge · X Rail Zap · Q Shield · E Mine</span>
         <span id="sector-value">Sector times appear at checkpoints</span>
       </aside>
       <div class="touch-controls" aria-label="Driving controls">
         <div class="touch-steering"><button type="button" data-drive="ArrowLeft" aria-label="Lane left">←</button><button type="button" data-drive="ArrowRight" aria-label="Lane right">→</button></div>
-        <div class="touch-pedals"><button type="button" data-drive="ArrowUp">Throttle</button><button type="button" data-drive="ArrowDown">Brake</button><button type="button" data-drive="Space">Boost</button><button type="button" data-drive="KeyQ">Shield</button><button type="button" data-drive="KeyE">Mine</button><button type="button" data-drive="KeyF">Barge</button></div>
+        <div class="touch-pedals"><button type="button" data-drive="ArrowUp">Throttle</button><button type="button" data-drive="ArrowDown">Brake</button><button type="button" data-drive="Space">Boost</button><button type="button" data-drive="ShiftLeft">Jump</button><button type="button" data-drive="KeyF">Barge</button><button type="button" data-drive="KeyX">Zap</button><button type="button" data-drive="KeyQ">Shield</button><button type="button" data-drive="KeyE">Mine</button></div>
       </div>
     </section>
 
@@ -202,8 +209,8 @@
     <footer class="control-deck">
       <div class="instructions" aria-label="Keyboard controls">
         <span id="driving-instructions">Automatic throttle on · use A / D or ← / → to change lanes</span>
-        <span><kbd>A</kbd><kbd>←</kbd> Lane left</span><span><kbd>D</kbd><kbd>→</kbd> Lane right</span><span><kbd>Space</kbd> Boost · <kbd>Q</kbd> Shield · <kbd>E</kbd> Mine</span>
-        <span class="advanced-controls">S / ↓ Brake · F Barge during Boost · Draft + lane swap = Slingshot · L Lighting mood · C Camera</span>
+        <span><kbd>A</kbd><kbd>←</kbd> Lane left</span><span><kbd>D</kbd><kbd>→</kbd> Lane right</span><span><kbd>Shift</kbd> Jump · <kbd>F</kbd> Barge · <kbd>X</kbd> Rail Zap</span>
+        <span class="advanced-controls">Space Boost · Q Shield · E Mine · S / ↓ Brake · Cyan = Boost Pad · Emerald = Magnet Grip · Gold = Volt Charger · L Mood · C Camera</span>
       </div>
       <div class="actions"><button id="start-button" type="button" hidden>Start Race</button><button id="rematch-button" type="button" hidden>Race again</button><button id="garage-button" type="button" hidden>Return to garage</button></div>
     </footer>

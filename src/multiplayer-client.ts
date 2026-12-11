@@ -23,7 +23,7 @@ import {
   type ServerRaceEventsMessage,
   type ServerSnapshotMessage as ProtocolSnapshotMessage,
 } from "./protocol";
-import { CRASH_CAUSES, PROVISIONAL_CORNERING, PROVISIONAL_DURATIONS, PROVISIONAL_DYNAMICS, PROVISIONAL_POWER_UPS, TICKS_PER_SECOND, automaticSpeedTarget, type CarState, type LaneChangeDirection, type LaneIndex, type RaceEvent, type RaceState } from "./race";
+import { CRASH_CAUSES, PROVISIONAL_CORNERING, PROVISIONAL_DURATIONS, PROVISIONAL_DYNAMICS, PROVISIONAL_GROOVERIDER, PROVISIONAL_POWER_UPS, TICKS_PER_SECOND, automaticSpeedTarget, type CarState, type LaneChangeDirection, type LaneIndex, type RaceEvent, type RaceState } from "./race";
 import type { RoomSnapshot } from "./room";
 import { isRacingCarAssetId } from "./racing-assets";
 import { interpolateCarMotion, lanePosition, sampleTrackPose, type CarMotion, type TrackPose } from "./presentation";
@@ -161,7 +161,7 @@ export function predictLocalLane(
     const progress = car.laneTransition.progress + (car.laneTransition.phase === "returning" ? -advanced : advanced);
     return lanePosition({ lane: car.lane, laneTransition: { ...car.laneTransition, progress: clamp(progress, 0, 1) } });
   }
-  if (laneChange === undefined) return lanePosition(car);
+  if (laneChange === undefined || (car.jumpTicks ?? 0) > 0 || (car.laneLockTicks ?? 0) > 0) return lanePosition(car);
   const to = car.lane + laneChange;
   if (to < 0 || to > 3) return lanePosition(car);
   return lanePosition({
@@ -265,6 +265,15 @@ function isRaceEvent(value: unknown): value is RaceEvent {
       && isPlayerId(value.carId) && (value.quality === "good" || value.quality === "perfect");
     case "shield_deflect": return hasExactKeys(value, [...timed, "carId", "sourceId"])
       && isPlayerId(value.carId) && stableSourceId(value.sourceId);
+    case "jump_activated": return hasExactKeys(value, [...timed, "carId"]) && isPlayerId(value.carId);
+    case "side_barge": return hasExactKeys(value, [...timed, "carId", "targetCarId", "direction"])
+      && isPlayerId(value.carId) && isPlayerId(value.targetCarId) && value.carId !== value.targetCarId
+      && (value.direction === -1 || value.direction === 1);
+    case "lane_locked": return hasExactKeys(value, [...timed, "carId", "targetCarId", "ticks"])
+      && isPlayerId(value.carId) && isPlayerId(value.targetCarId) && value.carId !== value.targetCarId
+      && isPositiveSafeInteger(value.ticks) && (value.ticks as number) <= PROVISIONAL_GROOVERIDER.railZapLockTicks;
+    case "strip_boost": return hasExactKeys(value, [...timed, "carId", "stripId"])
+      && isPlayerId(value.carId) && stableSourceId(value.stripId);
     default: return false;
   }
 }
@@ -416,7 +425,8 @@ function isValidRace(value: unknown, roomConfiguration: Record<string, unknown>)
     if (!isValidCar(car, trackLength, checkpointCount, laps) || carIds.has(car.id as string)) return false;
     if ((value.configuration as Record<string, unknown>).rules !== undefined && (
       ["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
-        "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak"].some((key) => car[key] === undefined)
+        "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak",
+        "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge"].some((key) => car[key] === undefined)
       || (car.boostCharges as number) > 2 || (car.boostCharges as number) + (car.shieldCharges as number) + (car.mineCharges as number) > 3
       || (car.lastPickupTick as number) > (value.tick as number)
     )) return false;
@@ -577,7 +587,8 @@ function isValidCar(
     "shieldTicksRemaining", "boostTicksRemaining", "boostCharges", "deslotPressure", "drafting",
     "respawnProgress",
     ...["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
-      "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak"].filter((key) => value[key] !== undefined),
+      "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak",
+      "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge"].filter((key) => value[key] !== undefined),
   ])) return false;
   if (["shieldCharges", "mineCharges"].some((key) => value[key] !== undefined && (!isNonNegativeSafeInteger(value[key]) || (value[key] as number) > 1))
     || value.travelled !== undefined && !isNonNegativeFinite(value.travelled)
@@ -589,7 +600,11 @@ function isValidCar(
     || value.slingshotTicks !== undefined && (!isNonNegativeSafeInteger(value.slingshotTicks) || (value.slingshotTicks as number) > PROVISIONAL_DYNAMICS.slingshotMaxTicks)
     || value.apexCharge !== undefined && !isFiniteRange(value.apexCharge, 0, 1, true)
     || value.apexTicks !== undefined && (!isNonNegativeSafeInteger(value.apexTicks) || (value.apexTicks as number) > PROVISIONAL_DYNAMICS.apexMaxTicks)
-    || value.flowStreak !== undefined && (!isNonNegativeSafeInteger(value.flowStreak) || (value.flowStreak as number) > PROVISIONAL_DYNAMICS.maxFlowStreak)) return false;
+    || value.flowStreak !== undefined && (!isNonNegativeSafeInteger(value.flowStreak) || (value.flowStreak as number) > PROVISIONAL_DYNAMICS.maxFlowStreak)
+    || value.jumpTicks !== undefined && (!isNonNegativeSafeInteger(value.jumpTicks) || (value.jumpTicks as number) > PROVISIONAL_GROOVERIDER.jumpTicks)
+    || value.jumpCooldown !== undefined && (!isNonNegativeSafeInteger(value.jumpCooldown) || (value.jumpCooldown as number) > PROVISIONAL_GROOVERIDER.jumpCooldownTicks)
+    || value.laneLockTicks !== undefined && (!isNonNegativeSafeInteger(value.laneLockTicks) || (value.laneLockTicks as number) > PROVISIONAL_GROOVERIDER.railZapLockTicks)
+    || value.voltCharge !== undefined && !isFiniteRange(value.voltCharge, 0, PROVISIONAL_GROOVERIDER.voltMax, true)) return false;
   const transition = value.laneTransition;
   const contact = value.ordinaryContact;
   const validTransition = transition === null || (

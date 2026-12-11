@@ -218,8 +218,8 @@ export function enhanceWorkshopScene(
       void main() {
         vUv = uv;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        vNormal = normalize(normalMatrix * normal);
-        vView = normalize(-mv.xyz);
+        vNormal = normalMatrix * normal;
+        vView = -mv.xyz;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
@@ -229,9 +229,14 @@ export function enhanceWorkshopScene(
       varying vec3 vNormal;
       varying vec3 vView;
       void main() {
-        float edge = pow(abs(dot(vNormal, vView)), 1.5);
+        vec3 n = vNormal / max(length(vNormal), 0.0001);
+        vec3 v = vView / max(length(vView), 0.0001);
+        float d = clamp(abs(dot(n, v)), 0.0, 1.0);
+        float edge = d * d;
         float vertical = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.15, vUv.y);
-        gl_FragColor = vec4(color, edge * vertical * opacity);
+        float alpha = clamp(edge * vertical * opacity, 0.0, 0.6);
+        if (alpha <= 0.002) discard;
+        gl_FragColor = vec4(color, alpha);
       }`,
   });
   const cone = new THREE.Mesh(new THREE.ConeGeometry(16, 28, 24, 1, true), coneMat);
@@ -629,10 +634,10 @@ function addVolumetricShafts(group: THREE.Group) {
       uniform float time;
       varying vec2 vUv;
       void main() {
-        float across = sin(vUv.x * 3.14159);
+        float across = clamp(sin(vUv.x * 3.14159265), 0.0, 1.0);
         float along = smoothstep(0.0, 0.2, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
         float shimmer = 0.88 + 0.12 * sin(vUv.x * 9.0 + time * 0.6);
-        gl_FragColor = vec4(color, pow(across, 1.8) * along * shimmer * intensity);
+        gl_FragColor = vec4(color, across * across * along * shimmer * intensity);
       }`,
   });
   const planes: THREE.Mesh[] = [];

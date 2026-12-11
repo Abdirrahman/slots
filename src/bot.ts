@@ -2,6 +2,7 @@ import { BOT_LOOKAHEAD_PROGRESS, BOT_REACTION_TICKS } from "./multiplayer-config
 import {
   PROVISIONAL_CONTACT,
   PROVISIONAL_DYNAMICS,
+  PROVISIONAL_GROOVERIDER,
   automaticSpeedTarget,
   PROVISIONAL_DURATIONS,
   PROVISIONAL_POWER_UPS,
@@ -14,6 +15,7 @@ import {
   type Track,
   type TrackCorner,
 } from "./race";
+import { stripsForTrack } from "./track-strips";
 
 const SOLID_PENALTY = 1_000;
 const CAR_PENALTY = 100;
@@ -75,11 +77,30 @@ export function botInput(
   const car = state.cars.find((candidate) => candidate.id === carId);
   if (car === undefined || car.result !== "racing" || car.crashRecoveryTicksRemaining > 0) return {};
   const targetSpeed = automaticSpeedTarget(state.track, car, 0, state.configuration.rules !== undefined);
-  const drive: CarInput = state.configuration.rules === undefined ? {} : {
+  const modernRules = state.configuration.rules !== undefined;
+  const wantsJump = modernRules && profile.lineWeight > 0
+    && (car.jumpTicks ?? 0) === 0 && (car.jumpCooldown ?? 0) === 0 && car.laneTransition === null
+    && ((state.track.fixedObstacles ?? []).some((obstacle) => obstacle.lane === car.lane && isAhead(state, car.progress, obstacle.progress, 5.5))
+      || state.hazards.some((hazard) => hazard.phase === "active" && hazard.lane === car.lane && isAhead(state, car.progress, hazard.progress, 5.5)));
+  const wantsSideBarge = modernRules && profile.lineWeight > 0 && car.boostTicksRemaining === 0
+    && (car.bargeCooldown ?? 0) === 0 && (car.jumpTicks ?? 0) === 0
+    && (profile.defendsLane || activeCorner(state.track, car.progress) !== null)
+    && state.cars.some((other) => other.id !== car.id && other.result === "racing" && !other.ghost
+      && other.crashRecoveryTicksRemaining === 0 && (other.jumpTicks ?? 0) === 0
+      && other.laneTransition === null && Math.abs(other.lane - car.lane) === 1
+      && cyclicClearance(car.progress, other.progress, state.track.length) <= PROVISIONAL_GROOVERIDER.sideBargeRangeProgress);
+  const wantsZap = modernRules && profile.lineWeight > 0
+    && (car.voltCharge ?? 0) >= PROVISIONAL_GROOVERIDER.voltMax && (car.jumpTicks ?? 0) === 0
+    && state.cars.some((other) => other.id !== car.id && other.result === "racing" && !other.ghost
+      && other.crashRecoveryTicksRemaining === 0 && (other.jumpTicks ?? 0) === 0
+      && isAhead(state, car.progress, other.progress, PROVISIONAL_GROOVERIDER.railZapRangeProgress - 2));
+  const drive: CarInput = !modernRules ? {} : {
     throttle: 1, brake: car.speed > targetSpeed * (profile === BOT_DIFFICULTY_PROFILES.easy ? 1.18 : profile === BOT_DIFFICULTY_PROFILES.hard ? 1.06 : 1.025),
     ...(car.shieldCharges && car.shieldTicksRemaining === 0 && state.hazards.some((hazard) => hazard.lane === car.lane && isAhead(state, car.progress, hazard.progress, 16)) ? { useShield: true } : {}),
     ...(car.mineCharges && isDefending(state, car) ? { useMine: true } : {}),
-    ...(car.boostTicksRemaining > 0 && car.bargeCooldown === 0 && state.cars.some((other) => other.id !== car.id && other.lane === car.lane && isAhead(state, car.progress, other.progress, 5)) ? { barge: true } : {}),
+    ...((car.boostTicksRemaining > 0 && car.bargeCooldown === 0 && state.cars.some((other) => other.id !== car.id && other.lane === car.lane && isAhead(state, car.progress, other.progress, 5))) || wantsSideBarge ? { barge: true } : {}),
+    ...(wantsJump ? { jump: true } : {}),
+    ...(wantsZap ? { zap: true } : {}),
   };
   if ((state.tick + stablePhase(carId, profile.reactionTicks)) % profile.reactionTicks !== 0) return drive;
 
@@ -179,6 +200,16 @@ function scoreLane(state: RaceState, car: CarState, lane: LaneIndex, profile: Bo
     if (authored !== undefined && isAhead(state, car.progress, opportunity.progress ?? authored.progress, profile.lookaheadProgress)) score += profile.pickupWeight;
   }
   score += lineScore(state, car, lane, profile);
+  if (state.configuration.rules !== undefined && profile.lineWeight > 0) {
+    for (const strip of stripsForTrack(state.track)) {
+      if (strip.lane !== lane) continue;
+      if (!isAhead(state, car.progress, strip.fromProgress, profile.lookaheadProgress)
+        && !isAhead(state, car.progress, strip.toProgress, profile.lookaheadProgress)) continue;
+      if (strip.kind === "boost") score += profile.defendsLane ? 14 : 9;
+      else if (strip.kind === "magnet") score += profile.defendsLane ? 12 : 7;
+      else if (strip.kind === "volt" && (car.voltCharge ?? 0) < PROVISIONAL_GROOVERIDER.voltMax) score += profile.defendsLane ? 10 : 6;
+    }
+  }
   // In modern rules, Normal and Hard bots intentionally pull out of a charged draft to trigger Slingshot.
   if (state.configuration.rules !== undefined && profile.lineWeight > 0 && lane !== car.lane
     && (car.draftCharge ?? 0) >= PROVISIONAL_DYNAMICS.slingshotThreshold + 0.15) {
@@ -233,6 +264,10 @@ function isAhead(state: RaceState, from: number, to: number, lookaheadProgress: 
 
 function forwardDistance(from: number, to: number, length: number): number {
   return ((to - from) % length + length) % length;
+}
+
+function cyclicClearance(a: number, b: number, length: number): number {
+  return Math.min(forwardDistance(a, b, length), forwardDistance(b, a, length));
 }
 
 function occupiedLanes(car: CarState): readonly LaneIndex[] {

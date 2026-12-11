@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import {
@@ -17,7 +18,8 @@ import {
   updateEnhancedCar,
   updatePreviewCarLighting,
 } from "./car-visuals";
-import { buildTrackCornerMarkers, createRaceVfx } from "./race-vfx";
+import { buildTrackCornerMarkers, buildTrackStrips, createRaceVfx } from "./race-vfx";
+import { stripAt } from "./track-strips";
 import { createRaceMap } from "./race-map";
 import { createSpeedLines } from "./speed-lines";
 import { buildWorkshop } from "./workshop-scenery";
@@ -54,6 +56,7 @@ import { PROTOCOL_VERSION } from "./protocol";
 import {
   PROVISIONAL_CORNERING,
   PROVISIONAL_DYNAMICS,
+  PROVISIONAL_GROOVERIDER,
   PROVISIONAL_POWER_UPS,
   TICK_SECONDS,
   gripLimit,
@@ -155,6 +158,11 @@ const cornerDistance = requiredElement("corner-distance", HTMLElement);
 const flowBadge = requiredElement("flow-badge", HTMLElement);
 const laneGripCells = [...document.querySelectorAll<HTMLElement>("#lane-grip-strip > span")];
 
+const voltMeter = requiredElement("volt-meter", HTMLElement);
+const voltLabel = requiredElement("volt-label", HTMLElement);
+const voltFill = requiredElement("volt-fill", HTMLElement);
+const laneLockWarning = requiredElement("lane-lock-warning", HTMLElement);
+
 const slingshotMeter = requiredElement("slingshot-meter", HTMLElement);
 const slingshotLabel = requiredElement("slingshot-label", HTMLElement);
 const slingshotFill = requiredElement("slingshot-fill", HTMLElement);
@@ -166,12 +174,16 @@ const launchReadout = requiredElement("launch-readout", HTMLElement);
 const itemDock = requiredElement("item-dock", HTMLElement);
 const dockBoost = requiredElement("dock-boost", HTMLElement);
 const dockBoostVal = requiredElement("dock-boost-val", HTMLElement);
+const dockJump = requiredElement("dock-jump", HTMLElement);
+const dockJumpVal = requiredElement("dock-jump-val", HTMLElement);
 const dockShield = requiredElement("dock-shield", HTMLElement);
 const dockShieldVal = requiredElement("dock-shield-val", HTMLElement);
 const dockMine = requiredElement("dock-mine", HTMLElement);
 const dockMineVal = requiredElement("dock-mine-val", HTMLElement);
 const dockBarge = requiredElement("dock-barge", HTMLElement);
 const dockBargeVal = requiredElement("dock-barge-val", HTMLElement);
+const dockZap = requiredElement("dock-zap", HTMLElement);
+const dockZapVal = requiredElement("dock-zap-val", HTMLElement);
 
 const resultsHeading = requiredElement("results-heading", HTMLElement);
 const telemetryGrid = requiredElement("telemetry-grid", HTMLElement);
@@ -375,8 +387,8 @@ function updateRaceOptions(): void {
       : "Shared pickups with equal odds. Draft + switch lane to Slingshot; chain clean corners for Apex Flow.";
   soloSummary.textContent = `${lapsControl.value} ${lapsControl.value === "1" ? "lap" : "laps"} · ${trial ? "Time Trial · personal-best ghost" : `${soloBotCount.value} ${soloBotDifficulty.value} opponents`} · ${voltageControl.value}V · ${assistControl.checked ? "automatic throttle" : "manual throttle"}`;
   startInstructions.textContent = assistControl.checked
-    ? "Automatic throttle & corner braking. A / D or ← / → switches lanes. Hold W or Space on 1 for a launch boost!"
-    : "Hold W / ↑ for throttle; S / ↓ brakes. A / D switches lanes. Draft & swap lanes to Slingshot past rivals!";
+    ? "Automatic throttle & corner braking. A / D changes lanes, Shift jumps hazards, F side-barges, X fires Rail Zap at 100% Volt!"
+    : "Hold W / ↑ throttle, S / ↓ brake, A / D lanes, Shift jumps hazards, F barges rivals, X fires Rail Zap at 100% Volt!";
 }
 for (const control of [presetControl, voltageControl, lapsControl, assistControl, soloBotCount, soloBotDifficulty]) control.addEventListener("change", updateRaceOptions);
 updateRaceOptions();
@@ -575,7 +587,7 @@ function isRevvingCountdown(): boolean {
   return heldControls.has("KeyW") || heldControls.has("ArrowUp") || heldControls.has("Space") || gamepadThrottle > 0.5;
 }
 
-function sendInput(laneChange?: LaneChangeDirection, useBoost?: true, item?: "useShield" | "useMine" | "barge"): void {
+function sendInput(laneChange?: LaneChangeDirection, useBoost?: true, item?: "useShield" | "useMine" | "barge" | "jump" | "zap"): void {
   const raceId = snapshots?.current.raceId;
   const inCountdown = canRevCountdown();
   if ((!canControlRace() && !inCountdown) || raceId === null || raceId === undefined) return;
@@ -590,7 +602,9 @@ function sendInput(laneChange?: LaneChangeDirection, useBoost?: true, item?: "us
     ...(inCountdown || laneChange === undefined ? {} : { laneChange }),
     ...(inCountdown || useBoost === undefined ? {} : { useBoost }),
   });
-  if (!inCountdown && laneChange !== undefined && predictedLaneChange === undefined && localCar()?.laneTransition === null) {
+  const car = localCar();
+  if (!inCountdown && laneChange !== undefined && predictedLaneChange === undefined
+    && car?.laneTransition === null && (car.jumpTicks ?? 0) === 0 && (car.laneLockTicks ?? 0) === 0) {
     predictedLaneChange = laneChange;
     predictedLaneSequence = sent;
     predictedLaneAt = performance.now();
@@ -715,6 +729,7 @@ interface CircuitStage {
   readonly atmosphere: SceneAtmosphereController;
   readonly startLights: readonly THREE.Mesh[];
   readonly pickups: Map<string, PickupView>;
+  readonly strips: ReturnType<typeof buildTrackStrips>;
   readonly vfx: ReturnType<typeof createRaceVfx>;
   readonly effects: PooledEffect[];
   readonly cars: Map<string, THREE.Group>;
@@ -753,6 +768,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     const startLights = [0, 1, 2].map((index) => diningMap.getObjectByName(`start-light-${index}`))
       .filter((light): light is THREE.Mesh => light instanceof THREE.Mesh);
     const pickups = addTrackContent(scene, DEFAULT_TRACK);
+    const strips = buildTrackStrips(DEFAULT_TRACK);
+    scene.add(strips.group);
     scene.add(buildTrackCornerMarkers(DEFAULT_TRACK));
     return {
       id: "dining-table-run",
@@ -761,6 +778,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
       atmosphere,
       startLights,
       pickups,
+      strips,
       vfx: createRaceVfx(scene),
       effects: createEffectPool(scene, 14),
       cars: new Map(),
@@ -779,6 +797,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     scene.add(trackView.group);
     const atmosphere = enhanceWorkshopScene(scene, renderer, activeMood);
     const pickups = addTrackContent(scene, WORKSHOP_TRACK);
+    const strips = buildTrackStrips(WORKSHOP_TRACK);
+    scene.add(strips.group);
     scene.add(buildTrackCornerMarkers(WORKSHOP_TRACK));
     return {
       id: "workshop-bench",
@@ -787,6 +807,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
       atmosphere,
       startLights: trackView.startLights,
       pickups,
+      strips,
       vfx: createRaceVfx(scene),
       effects: createEffectPool(scene, 14),
       cars: new Map(),
@@ -808,6 +829,30 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
   const composer = new EffectComposer(renderer, renderTarget);
   const renderPass = new RenderPass(stage.scene, camera);
   composer.addPass(renderPass);
+  // Guard HDR HalfFloat buffer against NaN or +Infinity before UnrealBloomPass so a single
+  // bad specular or shader pixel can never smear solid black across the full screen.
+  const sanitizePass = new ShaderPass({
+    uniforms: { tDiffuse: { value: null } },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      varying vec2 vUv;
+      void main() {
+        vec4 texel = texture2D(tDiffuse, vUv);
+        vec3 c = texel.rgb;
+        float r = (c.r >= 0.0 && c.r <= 32.0) ? c.r : (c.r > 32.0 ? 32.0 : 0.0);
+        float g = (c.g >= 0.0 && c.g <= 32.0) ? c.g : (c.g > 32.0 ? 32.0 : 0.0);
+        float b = (c.b >= 0.0 && c.b <= 32.0) ? c.b : (c.b > 32.0 ? 32.0 : 0.0);
+        float a = (texel.a >= 0.0 && texel.a <= 1.0) ? texel.a : 1.0;
+        gl_FragColor = vec4(r, g, b, a);
+      }`,
+  });
+  composer.addPass(sanitizePass);
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), stage.atmosphere.bloomStrength(), 0.35, stage.atmosphere.bloomThreshold());
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
@@ -881,13 +926,15 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     if (!down || repeat || !canUseLaneControls()) return;
     void raceAudio.activate();
     if (code === "Space") { if (canSpendBoost()) sendInput(undefined, true); }
+    else if (code === "ShiftLeft" || code === "ShiftRight" || code === "KeyJ") sendInput(undefined, undefined, "jump");
+    else if (code === "KeyX") sendInput(undefined, undefined, "zap");
     else if (code === "KeyQ") sendInput(undefined, undefined, "useShield");
     else if (code === "KeyE") sendInput(undefined, undefined, "useMine");
     else if (code === "KeyF") sendInput(undefined, undefined, "barge");
     else { const lane = laneIntentForKey(code, false); if (lane !== undefined) sendInput(lane); }
   };
 
-  const drivingKeys = ["KeyW", "ArrowUp", "KeyS", "ArrowDown", "KeyA", "ArrowLeft", "KeyD", "ArrowRight", "Space", "KeyQ", "KeyE", "KeyF"];
+  const drivingKeys = ["KeyW", "ArrowUp", "KeyS", "ArrowDown", "KeyA", "ArrowLeft", "KeyD", "ArrowRight", "Space", "ShiftLeft", "ShiftRight", "KeyJ", "KeyX", "KeyQ", "KeyE", "KeyF"];
   window.addEventListener("keydown", (event) => {
     if (event.code === "Escape" && openPanel !== "closed") { event.preventDefault(); setPanel("closed"); return; }
     if (event.code === "KeyC" && openPanel === "closed" && !event.repeat && !isEditingControl(event.target instanceof HTMLElement ? event.target : null)) {
@@ -917,7 +964,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     gamepadThrottle = pad && document.hasFocus() && openPanel === "closed" ? pad.buttons[7]?.value ?? 0 : 0;
     gamepadBrake = !!pad && document.hasFocus() && openPanel === "closed" && (pad.buttons[6]?.value ?? 0) > 0.2;
     if (!pad || !document.hasFocus() || openPanel !== "closed") { previousGamepadButtons = []; return; }
-    for (const [index, code] of [[14, "ArrowLeft"], [15, "ArrowRight"], [0, "Space"], [2, "KeyQ"], [1, "KeyE"], [3, "KeyF"]] as const) {
+    for (const [index, code] of [[14, "ArrowLeft"], [15, "ArrowRight"], [0, "Space"], [4, "ShiftLeft"], [5, "KeyX"], [2, "KeyQ"], [1, "KeyE"], [3, "KeyF"]] as const) {
       if (pad.buttons[index]?.pressed && !previousGamepadButtons[index]) driveKey(code, true);
     }
     previousGamepadButtons = pad.buttons.map((button) => button.pressed);
@@ -931,6 +978,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     previousFrameAt = frameAt;
     cinematicSeconds += frameSeconds;
     stage.atmosphere.update(cinematicSeconds, reducedMotion.matches);
+    stage.strips.update(cinematicSeconds, reducedMotion.matches);
     pollGamepad();
 
     const pair = snapshots;
@@ -996,6 +1044,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           const inTableTunnel = stage.id === "dining-table-run" && pose.z > 6 && pose.z < 34 && Math.abs(pose.x) < 28;
           const headlightStrength = Math.min(1, baseHeadlights + (inTableTunnel ? 0.35 : 0));
 
+          const followTargetId = selectCameraCarId(race.cars, pair.current.localPlayerId);
           updateEnhancedCar(car, carState, {
             braking,
             previousSpeed,
@@ -1003,6 +1052,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
             elapsedSeconds: cinematicSeconds,
             reducedMotion: reducedMotion.matches,
             headlightStrength,
+            hideCloseEffects: cameraMode === 2 && carState.id === followTargetId,
           });
           stage.vfx.car(car, carState, frameSeconds, reducedMotion.matches, braking);
           if (!reducedMotion.matches) spinWheels(car, carState.speed, frameSeconds);
@@ -1135,18 +1185,23 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
             camera.position.lerp(desiredPos, reducedMotion.matches ? 1 : 1 - Math.exp(-12 * frameSeconds));
             camera.lookAt(ahead.x, ahead.y + 0.55, ahead.z);
           } else if (cameraMode === 2) {
-            // Bonnet cam
-            camera.position.copy(surfaceOffset(followedPose, 0.84));
+            // Bonnet cam follows jump arc smoothly
+            const jumpTicks = followedCar?.jumpTicks ?? 0;
+            const jumpLift = jumpTicks > 0 ? Math.sin(Math.min(1, Math.max(0, 1 - jumpTicks / 17)) * Math.PI) * 1.38 : 0;
+            camera.position.copy(surfaceOffset(followedPose, 0.86 + jumpLift));
             camera.position.x += Math.sin(followedPose.heading) * 0.55;
             camera.position.z += Math.cos(followedPose.heading) * 0.55;
             camera.lookAt(ahead.x, ahead.y + 0.65, ahead.z);
           } else if (cameraMode === 3) {
-            // Wide broadcast diorama cam
+            // Wide broadcast diorama cam (keeps below table underside while passing through the dining tunnel)
             const amount = reducedMotion.matches ? 1 : 1 - Math.exp(-5 * frameSeconds);
+            const underTable = stage.id === "dining-table-run" && followedPose.z > 4 && followedPose.z < 36 && Math.abs(followedPose.x) < 30;
+            const wideHeight = underTable ? 4.4 : 8.2;
+            const wideBack = underTable ? 7.4 : 11;
             camera.position.lerp(new THREE.Vector3(
-              followedPose.x - Math.sin(followedPose.heading) * 11,
-              followedPose.y + 8.2,
-              followedPose.z - Math.cos(followedPose.heading) * 11), amount);
+              followedPose.x - Math.sin(followedPose.heading) * wideBack,
+              followedPose.y + wideHeight,
+              followedPose.z - Math.cos(followedPose.heading) * wideBack), amount);
             camera.lookAt(followedPose.x + Math.sin(followedPose.heading) * 4, followedPose.y + 0.35, followedPose.z + Math.cos(followedPose.heading) * 4);
           } else {
             // Enhanced Chase cam
@@ -1212,8 +1267,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
   }
 
   function resize(): void {
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
+    const width = Math.max(1, canvas.clientWidth);
+    const height = Math.max(1, canvas.clientHeight);
     renderer.setSize(width, height, false);
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(width, height);
@@ -1253,6 +1308,7 @@ function updateUi(): void {
   document.body.dataset.boost = String((localCarState?.boostTicksRemaining ?? 0) > 0);
   document.body.dataset.surge = String(surging);
   document.body.dataset.risk = String((localCarState?.deslotPressure ?? 0) > 0);
+  document.body.dataset.locked = String((localCarState?.laneLockTicks ?? 0) > 0);
   document.body.style.setProperty("--speed", String(Math.min(1, (localCarState?.speed ?? 0) / ((localCarState?.profile.topSpeedPerSecond ?? 1) * 1.25))));
   updateRaceCallout(state, localCarState);
 
@@ -1283,8 +1339,8 @@ function updateUi(): void {
     : `${local.role === "racer" ? "Racer" : "Spectator"}${local.isHost ? " · You are Host" : ""}${soloText === null ? "" : ` · Solo · ${soloText}`}`;
   hostValue.textContent += ` · ${state.configuration.rules ?? "Club"} · ${state.configuration.voltage ?? 6}V · ${state.configuration.assist ? "Assist" : "Manual"}`;
   drivingInstructions.textContent = state.configuration.assist
-    ? "Automatic throttle on · A / D or ← / → changes lanes · Draft + swap lane = Slingshot!"
-    : "Hold W / ↑ throttle · S / ↓ brake · A / D lane · Draft + swap lane = Slingshot!";
+    ? "Auto throttle · A / D lanes · Shift Jump · F Side-Barge / Ram · X Rail Zap at 100% Volt!"
+    : "W / ↑ throttle · S / ↓ brake · A / D lanes · Shift Jump · F Side-Barge · X Rail Zap!";
 
   playerList.replaceChildren(
     ...state.players.map((player) => {
@@ -1489,9 +1545,10 @@ function disposeCarMaterials(car: THREE.Group): void {
 function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: CarState | undefined): void {
   const race = state.race;
   const trial = state.configuration.rules === "trial";
+  const modernRules = state.configuration.rules !== undefined;
   boostMeter.hidden = trial;
-  itemDock.hidden = trial;
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-drive="Space"], [data-drive="KeyQ"], [data-drive="KeyE"], [data-drive="KeyF"]')) button.hidden = trial;
+  itemDock.hidden = !modernRules;
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-drive="Space"], [data-drive="KeyQ"], [data-drive="KeyE"], [data-drive="KeyF"], [data-drive="KeyX"]')) button.hidden = trial;
 
   if (race === null || race === undefined || localCarState === undefined) {
     positionValue.textContent = "—";
@@ -1501,6 +1558,8 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
     boostMeter.dataset.charges = "0";
     effectList.replaceChildren();
     deslotWarning.hidden = true;
+    laneLockWarning.hidden = true;
+    voltMeter.hidden = true;
     cornerRadar.hidden = true;
     slingshotMeter.hidden = true;
     return;
@@ -1508,20 +1567,54 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
 
   speedValue.textContent = `${Math.round(localCarState.speed * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)}`;
   const limit = gripLimit(race, localCarState);
+  const activeStrip = (localCarState.jumpTicks ?? 0) > 0
+    ? null
+    : stripAt(race.track, localCarState.progress, [localCarState.lane]);
   gripMeter.value = Math.min(1, localCarState.deslotPressure / PROVISIONAL_CORNERING.deslotThreshold);
-  gripValue.textContent = Number.isFinite(limit)
-    ? `${localCarState.speed > limit ? "Lift or brake!" : "Holding apex"} · limit ${Math.round(limit * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)} km/h`
-    : "Straight · build speed or draft";
+  gripValue.textContent = (localCarState.jumpTicks ?? 0) > 0
+    ? "AIRBORNE · vaulting obstacles & zaps!"
+    : activeStrip?.kind === "magnet"
+      ? `MAGNET RAIL · +20% corner grip (${Math.round(limit * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)} km/h)`
+      : activeStrip?.kind === "volt"
+        ? "VOLT RAIL · supercharging Rail Zap!"
+        : Number.isFinite(limit)
+          ? `${localCarState.speed > limit ? "Fishtailing — lift or brake!" : "Holding apex"} · limit ${Math.round(limit * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)} km/h`
+          : "Straight · hit Cyan Boost / Gold Volt strips";
+  const voltPct = Math.round(localCarState.voltCharge ?? 0);
+  const zapHasTarget = !trial && race.cars.some((other) => {
+    if (other.id === localCarState.id || other.result !== "racing" || other.ghost || other.crashRecoveryTicksRemaining > 0) return false;
+    const ahead = ((other.progress - localCarState.progress) % race.track.length + race.track.length) % race.track.length;
+    return ahead > 0 && ahead <= PROVISIONAL_GROOVERIDER.railZapRangeProgress;
+  });
+  const adjacentRival = !trial && race.cars.some((other) => {
+    if (other.id === localCarState.id || other.result !== "racing" || other.ghost || other.crashRecoveryTicksRemaining > 0 || (other.jumpTicks ?? 0) > 0) return false;
+    if (Math.abs(other.lane - localCarState.lane) !== 1) return false;
+    const fwd = ((other.progress - localCarState.progress) % race.track.length + race.track.length) % race.track.length;
+    const clear = Math.min(fwd, race.track.length - fwd);
+    return clear <= PROVISIONAL_GROOVERIDER.sideBargeRangeProgress;
+  });
   inventoryValue.textContent = trial
-    ? ghostRun === null ? "Clean Time Trial · finish to save your ghost" : "Clean Time Trial · racing your personal-best ghost"
-    : `Space Boost ${localCarState.boostCharges}/2 · Q Shield ${localCarState.shieldCharges ?? 0} · E Mine ${localCarState.mineCharges ?? 0} · F Barge ${localCarState.bargeCooldown ? `${(localCarState.bargeCooldown * TICK_SECONDS).toFixed(1)}s` : "ready during Boost"}`;
+    ? ghostRun === null ? "Clean Time Trial · Shift to Jump · finish to save your ghost" : "Clean Time Trial · racing your personal-best ghost"
+    : `Space Boost ${localCarState.boostCharges}/2 · Shift Jump · F Barge · X Zap ${voltPct}% · Q Shield ${localCarState.shieldCharges ?? 0} · E Mine ${localCarState.mineCharges ?? 0}`;
 
   // Update visual Tactical Item Dock
   const boostMax = state.configuration.rules === undefined ? PROVISIONAL_POWER_UPS.maximumBoostCharges : 2;
+  dockBoost.hidden = trial;
+  dockShield.hidden = trial;
+  dockMine.hidden = trial;
+  dockBarge.hidden = trial;
+  dockZap.hidden = trial;
   dockBoost.dataset.ready = String(localCarState.boostCharges > 0 && localCarState.boostTicksRemaining === 0 && !localCarState.ghost);
   dockBoostVal.textContent = localCarState.boostTicksRemaining > 0
     ? `${(localCarState.boostTicksRemaining * TICK_SECONDS).toFixed(1)}s`
     : `${localCarState.boostCharges}/${boostMax}`;
+  const jumpReady = (localCarState.jumpTicks ?? 0) === 0 && (localCarState.jumpCooldown ?? 0) === 0 && !localCarState.ghost;
+  dockJump.dataset.ready = String(jumpReady);
+  dockJumpVal.textContent = (localCarState.jumpTicks ?? 0) > 0
+    ? "AIR!"
+    : (localCarState.jumpCooldown ?? 0) > 0
+      ? `${((localCarState.jumpCooldown ?? 0) * TICK_SECONDS).toFixed(1)}s`
+      : "READY";
   const shieldCharges = localCarState.shieldCharges ?? 0;
   dockShield.dataset.ready = String(shieldCharges > 0 && localCarState.shieldTicksRemaining === 0 && !localCarState.ghost);
   dockShieldVal.textContent = localCarState.shieldTicksRemaining > 0
@@ -1530,11 +1623,27 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   const mineCharges = localCarState.mineCharges ?? 0;
   dockMine.dataset.ready = String(mineCharges > 0 && !localCarState.ghost);
   dockMineVal.textContent = String(mineCharges);
-  const bargeReady = localCarState.boostTicksRemaining > 0 && (localCarState.bargeCooldown ?? 0) === 0 && !localCarState.ghost;
-  dockBarge.dataset.ready = String(bargeReady);
+  const bargeOffCd = (localCarState.bargeCooldown ?? 0) === 0 && !localCarState.ghost && (localCarState.jumpTicks ?? 0) === 0;
+  const boostRamReady = bargeOffCd && localCarState.boostTicksRemaining > 0;
+  const sideShoveReady = bargeOffCd && adjacentRival;
+  dockBarge.dataset.ready = String(boostRamReady || sideShoveReady);
   dockBargeVal.textContent = (localCarState.bargeCooldown ?? 0) > 0
     ? `${((localCarState.bargeCooldown ?? 0) * TICK_SECONDS).toFixed(1)}s`
-    : bargeReady ? "READY" : "Boost";
+    : boostRamReady ? "RAM!" : sideShoveReady ? "SHOVE!" : "READY";
+  const zapReady = voltPct >= PROVISIONAL_GROOVERIDER.voltMax && !localCarState.ghost && (localCarState.jumpTicks ?? 0) === 0;
+  dockZap.dataset.ready = String(zapReady && zapHasTarget);
+  dockZapVal.textContent = zapReady ? (zapHasTarget ? "FIRE!" : "100%") : `${voltPct}%`;
+
+  // Update Volt Rail-Zap Gauge
+  voltMeter.hidden = trial || !modernRules || state.phase !== "racing";
+  if (!voltMeter.hidden) {
+    voltMeter.dataset.ready = String(zapReady);
+    voltMeter.dataset.target = String(zapHasTarget);
+    voltFill.style.width = `${voltPct}%`;
+    voltLabel.textContent = zapReady
+      ? (zapHasTarget ? "ZAP LOCKED · PRESS X!" : "100% · CLOSE IN TO ZAP")
+      : `${voltPct}%`;
+  }
 
   // Update Corner Approach Radar & 4-Lane Grip Strip
   const cornerInfo = upcomingCornerInfo(race.track, localCarState.progress, state.configuration.rules !== undefined);
@@ -1603,6 +1712,9 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   if ((localCarState.slingshotTicks ?? 0) > 0) effects.push(["slingshot", `Slingshot ${((localCarState.slingshotTicks ?? 0) * TICK_SECONDS).toFixed(1)}s`]);
   if ((localCarState.apexTicks ?? 0) > 0) effects.push(["apex", `Apex Exit ${((localCarState.apexTicks ?? 0) * TICK_SECONDS).toFixed(1)}s`]);
   if (localCarState.shieldTicksRemaining > 0) effects.push(["shield", `Shield ${(localCarState.shieldTicksRemaining * TICK_SECONDS).toFixed(1)}s`]);
+  if ((localCarState.jumpTicks ?? 0) > 0) effects.push(["airborne", "Airborne"]);
+  if (activeStrip?.kind === "magnet") effects.push(["magnet", "Magnet Grip"]);
+  if ((localCarState.laneLockTicks ?? 0) > 0) effects.push(["locked", `Lane Locked ${((localCarState.laneLockTicks ?? 0) * TICK_SECONDS).toFixed(1)}s`]);
   if (localCarState.drafting) effects.push(["draft", "Slipstream"]);
   if (localCarState.ghost) effects.push(["ghost", "Ghost"]);
   effectList.replaceChildren(...effects.map(([kind, label]) => {
@@ -1612,6 +1724,11 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
     return item;
   }));
 
+  const lockTicks = localCarState.laneLockTicks ?? 0;
+  laneLockWarning.hidden = lockTicks <= 0;
+  if (lockTicks > 0) {
+    laneLockWarning.textContent = `Lane servo locked · ${(lockTicks * TICK_SECONDS).toFixed(1)}s (Shift to jump!)`;
+  }
   deslotWarning.hidden = localCarState.deslotPressure <= 0;
 }
 
@@ -1813,10 +1930,11 @@ function triggerEffect(pool: PooledEffect[], source: THREE.Object3D | undefined,
 }
 
 function effectColor(effect: EventFeedback["effect"]): number {
-  if (effect === "boost") return 0xffa52f;
-  if (effect === "slingshot") return 0x52f5c8;
+  if (effect === "boost" || effect === "side-barge") return 0xffa52f;
+  if (effect === "slingshot" || effect === "strip-boost") return 0x52f5c8;
   if (effect === "apex-exit" || effect === "launch-boost") return 0xffd252;
-  if (effect === "shield-deflect" || effect === "shield-pop") return 0x5ae2ff;
+  if (effect === "shield-deflect" || effect === "shield-pop" || effect === "jump") return 0x5ae2ff;
+  if (effect === "lane-locked") return 0xc084ff;
   if (effect === "deslot-warning") return 0xff2f6d;
   if (effect === "sparks" || effect.includes("hazard")) return 0xff6138;
   return 0xffd35a;

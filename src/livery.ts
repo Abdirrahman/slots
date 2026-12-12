@@ -39,6 +39,9 @@ function transfer(asset: RacingCarAsset): THREE.CanvasTexture {
 }
 
 export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
+  const ink = new THREE.MeshStandardMaterial({
+    map: transfer(asset), alphaTest: 0.45, roughness: 0.42, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3,
+  });
   let shell: THREE.Mesh | undefined;
   let customRoof: THREE.Mesh | undefined;
   model.traverse(part => {
@@ -59,7 +62,7 @@ export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
           const y = uv.getY(i);
           uv.setXY(i, (218 + 249 * x + 58 - 0.35 * (203 - 148 * y)) / 768, 1 - (203 - 148 * y) / 256);
         }
-        customRoof = new THREE.Mesh(plate, new THREE.MeshBasicMaterial({ map: transfer(asset) }));
+        customRoof = new THREE.Mesh(plate, ink);
         customRoof.name = "roof-transfer";
         bounds.getCenter(customRoof.position);
         customRoof.position.y = bounds.max.y;
@@ -77,9 +80,6 @@ export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
     const bounds = new THREE.Box3().setFromObject(shell);
     const height = bounds.max.y - bounds.min.y;
     const centre = bounds.min.y + height * 0.45;
-    const ink = new THREE.MeshStandardMaterial({
-      map: transfer(asset), alphaTest: 0.45, roughness: 0.42, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3,
-    });
     for (const side of [-1, 1]) {
       const graphic = new THREE.Mesh(new DecalGeometry(shell,
         new THREE.Vector3(side < 0 ? bounds.min.x : bounds.max.x, centre, 0),

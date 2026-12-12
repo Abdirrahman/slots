@@ -89,6 +89,25 @@ describe("manual slot controls", () => {
     expect(pass.events.some((event) => event.type === "slingshot_activated")).toBe(true);
   });
 
+  test("stalled loops and missed gaps retry from the approach with enough speed to clear", () => {
+    const track = trackById("dining-loop-gp");
+    for (const [progress, approach, exit] of [[63, 38, 93], [232, 224.5, 247]] as const) {
+      let state = grid([{ id: "a", lane: 0, speed: 1, progress }], track);
+      state = advanceRace(state, { a: { throttle: 0 } }).state;
+      const recovery = state.cars[0]!.crashRecoveryTicksRemaining;
+      expect(recovery).toBeGreaterThan(0);
+      for (let tick = 0; tick < recovery; tick++) state = advanceRace(state, {}).state;
+      const returned = state.cars[0]!;
+      expect(returned.progress).toBeCloseTo(approach);
+      expect(returned.speed).toBeCloseTo(returned.profile.topSpeedPerSecond);
+      for (let tick = 0; tick < 120 && state.cars[0]!.progress <= exit; tick++) {
+        state = advanceRace(state, { a: { throttle: 1 } }).state;
+        expect(state.cars[0]!.crashRecoveryTicksRemaining).toBe(0);
+      }
+      expect(state.cars[0]!.progress).toBeGreaterThan(exit);
+    }
+  });
+
   test("re-slotting retains the lane but requires rebuilding momentum", () => {
     const track: Track = {
       ...SYNTHETIC_CIRCULAR_TRACK,

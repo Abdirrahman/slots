@@ -176,9 +176,9 @@ export class RaceCameraRig {
         if (side.dot(entry) > 0) side.negate();
         // The returning leg crosses the broadside sightline on entry.
         // Stay close to the slot until the car clears it, then swing out.
-        const open = smoothstep(t / duration, 0.32, 0.58);
-        const spectator = side.multiplyScalar(lerp(1.75, 8.5, open)).addScaledVector(up, lerp(2.15, 3.8, open))
-          .addScaledVector(forward, -2.4 * (1 - open));
+        const open = smoothstep(t / duration, 0.29, 0.60);
+        const spectator = side.multiplyScalar(lerp(1.75, 8.5, open)).addScaledVector(up, lerp(2.65, 3.8, open))
+          .addScaledVector(forward, -3.4 * (1 - open));
         arm.lerp(spectator, blend);
         rise *= 1 - blend;
         this.overview = blend > 0.4;

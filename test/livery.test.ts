@@ -28,7 +28,11 @@ test("each edition has two fitted door transfers and rear-readable roof markings
       model.traverse(part => {
         if (part.name.endsWith("-roof-number")) {
           if (part.visible) expect(part.rotation.y).toBeCloseTo(Math.PI);
-          else expect(model.getObjectByName("roof-transfer")).toBeDefined();
+          else {
+            const plate = model.getObjectByName("roof-transfer") as THREE.Mesh;
+            expect(plate.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+            expect(plate.material).toBe((doors[0] as THREE.Mesh).material);
+          }
         }
       });
     }

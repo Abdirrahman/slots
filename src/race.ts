@@ -1081,7 +1081,8 @@ function respawnCars(race: RaceState, motions: CarProposal[], hazards: readonly 
       // Match the re-entry speed to the chosen lane. Starting a recovering
       // car at top speed inside a hairpin would immediately overload it.
       const entry = { ...motion.car, progress: motion.car.respawnProgress, lane, laneTransition: null };
-      // Rebuild momentum after a spill. Keep stunt retries fast enough to clear the ramp.
+      // Detect a failed stunt at impact. Its return point is on the flat
+      // approach, three units before entry, where stuntAt would always miss.
       const safeSpeed = Math.min(motion.speed, corneringTarget(race.track, entry, true));
       motion.speed = stuntAt(race.track, motion.car.progress) ? safeSpeed : safeSpeed * 0.6;
     }

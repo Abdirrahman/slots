@@ -49,7 +49,7 @@ export function stickDirection(x: number, previous: -1 | 0 | 1): -1 | 0 | 1 {
 
 /** Extrapolate instruments and engine tone for at most two ticks. The server
  * still owns progress, contacts, grip, lap timing and the displayed records. */
-export function instrumentSpeed(car: CarState, throttle: number, brake: boolean, elapsed: number): number {
+export function instrumentSpeed(car: CarState, throttle: number, brake: boolean, elapsed: number, previous = car.speed): number {
   if (car.result !== "racing" || car.crashRecoveryTicksRemaining || car.gapAirTicks || car.ghost
     || car.ordinaryContact || car.drafting) return car.speed;
   const dt = Math.min(2 * TICK_SECONDS, Math.max(0, elapsed) + TICK_SECONDS / 2);
@@ -57,6 +57,12 @@ export function instrumentSpeed(car: CarState, throttle: number, brake: boolean,
   const acceleration = car.profile.accelerationPerSecondSquared * Math.max(
     car.slingshotTicks ? PROVISIONAL_DYNAMICS.slingshotAccelMultiplier : 1,
     car.apexTicks ? PROVISIONAL_DYNAMICS.apexAccelMultiplier : 1);
-  return car.speed < target ? Math.min(target, car.speed + acceleration * dt)
-    : Math.max(target, car.speed - motorDrag(car, throttle, brake) * dt);
+  // A late snapshot may still describe the old pedal state. Keep the last
+  // reading only within the new prediction window and in the pedal direction.
+  if (car.speed < target) {
+    return Math.min(target, car.speed + acceleration * 2 * TICK_SECONDS,
+      Math.max(previous, car.speed + acceleration * dt));
+  }
+  const drag = motorDrag(car, throttle, brake);
+  return Math.max(target, car.speed - drag * 2 * TICK_SECONDS, Math.min(previous, car.speed - drag * dt));
 }

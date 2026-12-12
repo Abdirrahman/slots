@@ -165,7 +165,6 @@ body[data-risk="true"] .stage-vignette { box-shadow: inset 0 -85px 110px #ff4e46
 .effect-list li[data-effect="boost"] { color: #ffb452; border-color: #ffb45288; }
 .effect-list li[data-effect="slingshot"] { color: var(--mint); border-color: #4df5c288; }
 .effect-list li[data-effect="apex"] { color: var(--gold); border-color: #ffd44d88; }
-.effect-list li[data-effect="airborne"] { color: #9cf2ff; border-color: #5eeaffaa; }
 .effect-list li[data-effect="magnet"] { color: #56f5b0; border-color: #56f5b088; }
 .effect-list li[data-effect="locked"] { color: #e2b4ff; border-color: #c584ffbb; background: #2c1646e8; }
 .zap-incoming-warning { margin-top: 6px; padding: 7px 10px; border-left: 3px solid var(--gold); background: #482c0de8; color: #fff1a8; font-size: 10px; font-weight: 900; letter-spacing: .04em; }
@@ -371,12 +370,19 @@ body[data-phase="garage"] .race-shell::after {
 .setup-options summary::before { content: "+"; margin-right: 7px; color: var(--yellow); }
 .setup-options[open] summary::before { content: "−"; }
 .setup-options[open] { position: absolute; inset: 0; padding: 20px; background: #0a1946; z-index: 10; overflow: auto; box-shadow: 0 20px 60px #0006; border-top: 4px solid var(--yellow); }
+.solo-setup:has(.setup-options[open]) > :not(.setup-options) { visibility: hidden; }
 .setup-options[open] summary { padding: 0; font: italic 800 24px var(--display); }
-.setup-drawer, .setup-drawer fieldset, .multiplayer-fields { display: grid; gap: 14px; }
-.setup-drawer fieldset, .multiplayer-fields { margin: 16px 0 0; padding: 0; border: 0; }
+.setup-options .pad-help { text-align: center; color: #cbdcff; font-size: 13px; margin: 8px 0; }
+body[data-input="pad"] .setup-options:not([open]) summary::before { content: "Y"; border: 1px solid; border-radius: 50%; padding: 2px 5px; }
+.setup-options :is(button, select, input) { scroll-margin-block: 18px; }
+.setup-options .race-tuning select { background: #162e69; border: 1px solid #5275ba; }
+.setup-drawer, .setup-drawer fieldset, .multiplayer-fields { display: grid; gap: 10px; }
+.setup-drawer fieldset, .multiplayer-fields { margin: 8px 0 0; padding: 0; border: 0; min-width: 0; }
+.setup-drawer .solo-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+[data-mode="trial"] .solo-fields { display: none; }
 .setup-drawer legend, .multiplayer-fields legend { color: var(--yellow); padding-bottom: 10px; }
 .setup-drawer label { display: block; margin-bottom: 5px; }
-.setup-drawer select, .solo-setup input:not([type="checkbox"]) { color: white; display: block; width: 100%; padding: 10px; font: inherit; background: #162e69; border: 1px solid #5275ba; }
+.setup-drawer select, .solo-setup input:not([type="checkbox"]) { color: white; display: block; width: 100%; padding: 8px; font: inherit; background: #162e69; border: 1px solid #5275ba; }
 #rules-description { color: #d4e5ff; font-size: 13px; }
 .join-fields { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .join-fields label { grid-column: span 2; }

@@ -94,6 +94,7 @@ describe("moving race camera", () => {
             for (let p = loop.fromProgress - 2; p <= loop.toProgress + 2; p += 1) {
               const pose = update(p, mode);
               const delta = surfaceOffset(pose, 0.38).sub(camera.position);
+              if (p <= loop.fromProgress + 12) expect(delta.length()).toBeGreaterThan(3.7);
               ray.far = delta.length() - 0.2;
               ray.near = camera.near;
               ray.set(camera.position, delta.normalize());

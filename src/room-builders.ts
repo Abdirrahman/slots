@@ -1701,6 +1701,11 @@ function createRoomAtmosphere(
 
   function applyMood(mood: LightingMood): void {
     currentMood = mood;
+    // Switching back from night must restore the daytime reach and tint.
+    accentA.color.setHex(mood === "night" ? 0xffae48 : 0xffc36e);
+    accentB.color.setHex(mood === "night" ? 0x3ad8ff : 0x6fd8ff);
+    accentA.distance = mood === "night" ? 42 : 68;
+    accentB.distance = mood === "night" ? 42 : 65;
     if (mood === "golden") {
       scene.background = new THREE.Color(cfg.goldenBg);
       scene.fog = new THREE.Fog(cfg.goldenBg, 110, 230);
@@ -1728,16 +1733,16 @@ function createRoomAtmosphere(
       bloomLevel = 0.18;
       bloomCut = 1.65;
     } else {
-      // TRUE MOODY HIGH-CONTRAST NIGHT GP: deep midnight walls + focused warm/cyan light pools, headlights & glowing neon!
+      // Cool light across the whole road keeps all four slots visible
+      // outside the headlight pool, including the far side of each loop.
       scene.background = new THREE.Color(cfg.nightBg);
       scene.fog = new THREE.Fog(cfg.nightBg, 46, 125);
-      renderer.toneMappingExposure = 0.88;
-      scene.environmentIntensity = 0.045;
-      hemi.color.setHex(0x162b58); hemi.groundColor.setHex(0x050810); hemi.intensity = 0.08;
-      sun.color.setHex(0x3a64c8); sun.intensity = 0.09;
-      fill.color.setHex(0x142240); fill.intensity = 0.05;
-      accentA.color.setHex(0xffae48); accentA.intensity = 28; accentA.distance = 32;
-      accentB.color.setHex(0x3ad8ff); accentB.intensity = 24; accentB.distance = 32;
+      renderer.toneMappingExposure = 0.96;
+      scene.environmentIntensity = 0.12;
+      hemi.color.setHex(0x7296db); hemi.groundColor.setHex(0x384675); hemi.intensity = 0.44;
+      sun.color.setHex(0x578bff); sun.intensity = 0.64;
+      fill.color.setHex(0x8a79e4); fill.intensity = 0.32;
+      accentA.intensity = 65; accentB.intensity = 60;
       for (const m of cfg.emissiveTargets) m.emissiveIntensity = 3.0;
       headlightLevel = 1.0;
       bloomLevel = 0.28;

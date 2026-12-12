@@ -19,7 +19,10 @@ import {
   buildRoofGardenRoom,
 } from "./room-builders";
 import { RaceCameraRig } from "./camera-rig";
-import { cornerAdvice, formatArcadeEventToast, obstacleAdvice, SCALE_KMH_FACTOR, selectPriorityBanner } from "./hud";
+import {
+  bannerPaths, cornerAdvice, formatArcadeEventToast, obstacleAdvice, SCALE_KMH_FACTOR, selectPriorityBanner,
+  updateSurgeCue, type SurgeCue,
+} from "./hud";
 import {
   CAR_LIVERY_COLORS,
   buildEnhancedCar,
@@ -179,7 +182,8 @@ let calloutUntil = 0;
 let calloutKey = "";
 let lastCountdown = -1;
 let eventMessageUntil = 0;
-let surgeSource = "Surge";
+let surgeCue: SurgeCue | null = null;
+let lastInstrumentSpeed: number | undefined;
 let snapshotTime = 0;
 const actions = document.querySelector<HTMLElement>(".actions")!;
 const controlDeck = document.querySelector<HTMLElement>(".control-deck")!;
@@ -215,7 +219,7 @@ const sectorValue = requiredElement("sector-value", HTMLElement);
 const cupValue = requiredElement("cup-value", HTMLElement);
 
 const cornerRadar = requiredElement("corner-radar", HTMLElement);
-const cornerArrow = requiredElement("corner-arrow", HTMLElement);
+const cornerArrow = requiredElement("corner-arrow", SVGPathElement);
 const cornerLabel = requiredElement("corner-label", HTMLElement);
 const cornerDistance = requiredElement("corner-distance", HTMLElement);
 const flowBadge = requiredElement("flow-badge", HTMLElement);
@@ -485,7 +489,7 @@ type MenuMode = "arcade" | "cup" | "trial" | "versus";
 const modeButtons = document.querySelectorAll<HTMLButtonElement>("[data-mode]");
 let menuMode: MenuMode = "arcade";
 const menuNames = { arcade: "Quick race", cup: "Championship", trial: "Time trial", versus: "Private race" };
-function selectMode(mode: MenuMode): void {
+function selectMode(mode: MenuMode, keepOptions = false): void {
   menuMode = mode;
   setupPanel.dataset.mode = mode;
   for (const button of modeButtons) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
@@ -495,17 +499,34 @@ function selectMode(mode: MenuMode): void {
   requiredElement("multiplayer", HTMLElement).hidden = mode !== "versus";
   soloButton.hidden = mode === "versus" || mode === "cup";
   soloButton.textContent = mode === "trial" ? "Start time trial" : "Start race";
-  raceOptions.open = false;
+  if (!keepOptions) raceOptions.open = false;
   raceOptions.hidden = mode === "cup";
   if (mode === "trial") presetControl.value = "trial";
   else if (presetControl.value === "trial") presetControl.value = "club";
   updateRaceOptions();
 }
 for (const button of modeButtons) button.onclick = () => selectMode(button.dataset.mode as MenuMode);
-requiredElement("apply-options", HTMLButtonElement).onclick = () => { raceOptions.open = false; };
+const applyOptions = requiredElement("apply-options", HTMLButtonElement);
+const raceTuning = setupPanel.querySelector<HTMLElement>(".race-tuning")!;
+const optionsSummary = raceOptions.querySelector("summary")!;
+// Move the actual controls so mouse, keyboard and pad edit the same values.
+raceOptions.ontoggle = () => {
+  setupPanel.querySelector<HTMLElement>(".race-picker")!.inert = raceOptions.open;
+  if (raceOptions.open) {
+    raceOptions.querySelector(".setup-drawer")!.before(raceTuning);
+    raceOptions.scrollTop = 0;
+    if (document.body.dataset.input === "pad") lapsControl.focus({ preventScroll: true });
+  } else {
+    requiredElement("track-selector", HTMLElement).append(raceTuning);
+  }
+};
+applyOptions.onclick = () => {
+  raceOptions.open = false;
+  optionsSummary.focus({ preventScroll: true });
+};
 presetControl.addEventListener("change", () => {
-  if (presetControl.value === "trial") selectMode("trial");
-  else if (menuMode === "trial") selectMode("arcade");
+  if (presetControl.value === "trial") selectMode("trial", true);
+  else if (menuMode === "trial") selectMode("arcade", true);
 });
 restartButton.onclick = () => {
   setPanel("closed");
@@ -727,13 +748,7 @@ function receiveServerMessage(message: ServerMessage): void {
       if (event.type === "crash") pendingCrashVisuals.push({ carId: event.carId, cause: event.cause, tick: event.tick });
       if (event.type === "zap_fired") pendingZapBolts.push({ fromId: event.carId, toId: event.targetCarId });
       if ("carId" in event && event.carId === identity.localPlayerId) {
-        switch (event.type) {
-          case "launch_boost": surgeSource = "Launch"; break;
-          case "slingshot_activated": surgeSource = "Slingshot"; break;
-          case "strip_boost": surgeSource = "Boost rail"; break;
-          case "shield_deflect": surgeSource = "Deflect"; break;
-          case "stunt_bonus": surgeSource = event.kind === "gap" ? "Gap cleared" : event.kind === "loop" ? "Loop bonus" : "Roll bonus"; break;
-        }
+        surgeCue = updateSurgeCue(surgeCue, event);
       }
       if ((event.type !== "checkpoint" && event.type !== "lap") || event.carId !== identity.localPlayerId || sectorEvents.has(identified.id)) continue;
       sectorEvents.add(identified.id);
@@ -900,7 +915,8 @@ function receiveSnapshot(message: ServerSnapshotMessage): void {
     runSamples = []; sectorTimes = []; lastSectorAt = 0; sectorEvents.clear();
     raceTelemetry = { topSpeedKmh: 0, slingshots: 0, apexes: 0, bestSector: Infinity };
     localLaunchRev = 0;
-    surgeSource = "Surge";
+    surgeCue = null;
+    lastInstrumentSpeed = undefined;
     eventMessage.textContent = ""; feedbackQueue.length = 0;
     sectorValue.textContent = "";
     sectorValue.dataset.delta = "";
@@ -1261,7 +1277,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
   const drivingKeys = ["KeyB", "KeyW", "ArrowUp", "KeyS", "ArrowDown", "KeyA", "ArrowLeft", "KeyD", "ArrowRight", "Space", "ShiftLeft", "ShiftRight", "KeyJ", "KeyX", "KeyQ", "KeyE", "KeyF"];
   window.addEventListener("keydown", (event) => {
     if (event.code === "Escape" && event.repeat) return;
-    if (event.code === "Escape" && raceOptions.open) { raceOptions.open = false; return; }
+    if (event.code === "Escape" && raceOptions.open) { applyOptions.click(); return; }
     if (event.code === "Escape") {
       if (openPanel !== "closed") { event.preventDefault(); setPanel("closed"); return; }
       const phase = document.body.dataset.phase ?? "";
@@ -1273,7 +1289,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     if (event.code === "KeyL" && openPanel === "closed" && !event.repeat && !isEditingControl(event.target instanceof HTMLElement ? event.target : null)) {
       cycleMood(); return;
     }
-    if (isEditingControl(event.target instanceof HTMLElement ? event.target : null) || openPanel !== "closed") return;
+    if (isEditingControl(event.target instanceof HTMLElement ? event.target : null) || openPanel !== "closed"
+      || event.target === optionsSummary || raceOptions.open) return;
     if (event.code === "Enter" && !event.repeat && document.body.dataset.phase === "garage" && !soloButton.hidden && !raceOptions.open) {
       soloButton.click();
       return;
@@ -1318,11 +1335,18 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
   // Resume or Race again must never also spend an item.
   function menuInput(pressed: (index: number) => boolean): boolean {
     const phase = document.body.dataset.phase;
+    if (phase === "garage" && openPanel === "closed" && !raceOptions.hidden && pressed(3)) {
+      if (raceOptions.open) applyOptions.click();
+      else raceOptions.open = true;
+      return true;
+    }
     const menu = openPanel === "pause" ? pauseOverlay : openPanel === "settings" ? settingsPanel
-      : openPanel === "credits" ? creditsPanel : phase === "results" || phase === "open" ? actions : null;
+      : openPanel === "credits" ? creditsPanel : phase === "garage" && raceOptions.open ? raceOptions
+      : phase === "results" || phase === "open" ? actions : null;
     if (!menu) return false;
     if (pressed(1)) {
-      if (openPanel === "settings") document.getElementById("settings-done")!.click();
+      if (menu === raceOptions) applyOptions.click();
+      else if (openPanel === "settings") document.getElementById("settings-done")!.click();
       else if (openPanel !== "closed") setPanel("closed");
       else garageButton.click();
       return true;
@@ -1331,17 +1355,18 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     const horizontal = pressed(14) ? -1 : pressed(15) ? 1 : 0;
     if (!step && !horizontal && !pressed(0)) return true;
     const options = [...menu.querySelectorAll<HTMLElement>("button:enabled, input:enabled, select:enabled")]
-      .filter(element => !element.hidden && element.getClientRects().length);
+      .filter(element => element !== nameInput && !element.hidden && element.getClientRects().length);
     if (!options.length) return true;
     const index = options.findIndex(option => option === document.activeElement);
     const current = options[Math.max(0, index)]!;
     if (horizontal && current === volumeControl) {
       volumeControl.stepUp(horizontal);
       volumeControl.dispatchEvent(new Event("input"));
-    } else if ((horizontal || pressed(0)) && current === moodSelect) {
-      const count = moodSelect.length;
-      moodSelect.selectedIndex = (moodSelect.selectedIndex + (horizontal || 1) + count) % count;
-      moodSelect.dispatchEvent(new Event("change"));
+    } else if ((horizontal || pressed(0)) && current instanceof HTMLSelectElement) {
+      current.selectedIndex = (current.selectedIndex + (horizontal || 1) + current.length) % current.length;
+      current.dispatchEvent(new Event("change"));
+    } else if (horizontal && current instanceof HTMLInputElement && current.type === "checkbox") {
+      current.click();
     } else if (step || horizontal) {
       const target = options[(Math.max(0, index) + (step || horizontal) + options.length) % options.length]!;
       target.focus({ preventScroll: true });
@@ -1650,8 +1675,9 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         // Give immediate pedal feedback without moving a car past an unconfirmed collision.
         const localDriving = followedCar && followedCar.id === pair.current.localPlayerId && canControlRace()
           && !pair.current.state.configuration.assist && !isPaused;
-        const speed = localDriving ? instrumentSpeed(followedCar, pedalPower(), isBraking(), (frameAt - snapshotTime) / 1000)
+        const speed = localDriving ? instrumentSpeed(followedCar, pedalPower(), isBraking(), (frameAt - snapshotTime) / 1000, lastInstrumentSpeed)
           : followedCar?.speed ?? 0;
+        lastInstrumentSpeed = localDriving ? speed : undefined;
         if (followedCar?.id === pair.current.localPlayerId) drawSpeed(speed);
         const isResults = pair.current.state.phase === "results";
         const boosting = (followedCar?.boostTicksRemaining ?? 0) > 0;
@@ -1660,9 +1686,12 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         const inInvertedStunt = followedPose.stuntKind === "loop" || followedPose.stuntKind === "corkscrew";
         const topRatio = speed / Math.max(1, followedCar?.profile.topSpeedPerSecond ?? 18);
 
-        // Dynamic under-car hero point light illuminates rails, loop arches & tabletop props
-        const heroPos = surfaceOffset(followedPose, 1.15);
-        stage.heroLight.position.copy(heroPos);
+        // At night aim the glow past the bonnet to light the slot ahead
+        // without washing out the roof number.
+        const progress = followedCar ? motionFrame.motion(followedCar).progress : 0;
+        const night = activeMood === "night";
+        const litPose = night ? sampleTrackPose(race.track, progress + 2, followedPose.lanePosition) : followedPose;
+        stage.heroLight.position.copy(surfaceOffset(litPose, night ? 1.65 : 1.15));
         if (boosting) {
           stage.heroLight.color.setHex(0x56ebff);
           stage.heroLight.intensity = 4.2;
@@ -1680,7 +1709,6 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           stage.heroLight.intensity = activeMood === "night" ? 2.8 : 0.7;
         }
 
-        const progress = followedCar ? motionFrame.motion(followedCar).progress : 0;
         const wreckPos = followId !== null && (followedCar?.crashRecoveryTicksRemaining ?? 0) > 0
           ? stage.wrecks.getPosition(followId)
           : null;
@@ -2209,24 +2237,24 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
     if (!state.configuration.assist && localCarState.speed < 0.5 && !isAirborne && localCarState.result === "racing") {
       const pad = document.body.dataset.input === "pad";
       const touch = document.body.dataset.input === "touch";
-      banner = { arrow: "↑", label: pad ? "Hold RT for gas" : touch ? "Hold Gas" : "Hold W for gas",
+      banner = { arrow: "up", label: pad ? "Hold RT for gas" : touch ? "Hold Gas" : "Hold W for gas",
         detail: pad ? "LB / RB to switch lanes" : touch ? "Tap arrows to switch lanes" : "A / D to switch lanes", kind: "warn" };
     } else if (cornerInfo && cornerParam && !isAirborne && !nearStunt?.inside && !state.configuration.assist) {
       const advice = cornerAdvice(cornerInfo, localCarState, limit);
-      if (advice) banner = { ...advice, arrow: cornerParam.turnRight ? "↱" : "↰" };
+      if (advice) banner = { ...advice, arrow: cornerParam.turnRight ? "right" : "left" };
     }
   }
   if (state.phase === "racing" && !incomingZap) banner = obstacleAdvice(race, localCarState) ?? banner;
   if (incomingZap && banner) {
     const shieldReady = !!localCarState.shieldCharges && !localCarState.shieldTicksRemaining;
-    const detail = isAirborne ? "Airborne" : localCarState.shieldTicksRemaining ? "Shield active"
+    const detail = isAirborne ? "Clear of the rails" : localCarState.shieldTicksRemaining ? "Shield active"
       : shieldReady ? "Use shield" : localCarState.jumpCooldown || localCarState.laneTransition ? "Lane lock risk" : "Jump now";
     banner = { ...banner, detail };
   }
   if (localCarState.crashRecoveryTicksRemaining || localCarState.result !== "racing") banner = null;
   if (banner !== null) {
     cornerRadar.hidden = false;
-    cornerArrow.textContent = banner.arrow;
+    cornerArrow.setAttribute("d", bannerPaths[banner.arrow]);
     cornerLabel.textContent = banner.label;
     cornerDistance.textContent = banner.detail;
     cornerRadar.dataset.alert = banner.kind;
@@ -2242,7 +2270,7 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
     const pct = Math.round(100 * (surge ? surge / PROVISIONAL_DYNAMICS.slingshotMaxTicks : draftCharge));
     slingshotMeter.dataset.ready = String(!!surge || ready);
     slingshotFill.style.width = pct + "%";
-    surgeTitle.textContent = surge ? surgeSource : "Draft";
+    surgeTitle.textContent = surge ? (surgeCue && surgeCue.until > race.tick ? surgeCue.label : "Surge") : "Draft";
     slingshotLabel.textContent = surge ? (surge * TICK_SECONDS).toFixed(1) + "s" : ready ? "Swap lane!" : pct + "%";
   }
 
@@ -2262,8 +2290,7 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   if (localCarState.boostTicksRemaining > 0) effects.push(["boost", `Boost ${(localCarState.boostTicksRemaining * TICK_SECONDS).toFixed(1)}s`]);
   if ((localCarState.apexTicks ?? 0) > 0) effects.push(["apex", `Apex Exit ${((localCarState.apexTicks ?? 0) * TICK_SECONDS).toFixed(1)}s`]);
   if (localCarState.shieldTicksRemaining > 0) effects.push(["shield", `Shield ${(localCarState.shieldTicksRemaining * TICK_SECONDS).toFixed(1)}s`]);
-  if (isAirborne) effects.push(["airborne", "Airborne"]);
-  else if (localCarState.jumpCooldown) effects.push(["jump", "Jump " + (localCarState.jumpCooldown * TICK_SECONDS).toFixed(1) + "s"]);
+  if (!isAirborne && localCarState.jumpCooldown) effects.push(["jump", "Jump " + (localCarState.jumpCooldown * TICK_SECONDS).toFixed(1) + "s"]);
   effectList.replaceChildren(...effects.map(([kind, label]) => {
     const item = document.createElement("li");
     item.dataset.effect = kind;

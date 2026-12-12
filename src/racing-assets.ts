@@ -16,6 +16,8 @@ export interface RacingCarAsset {
   };
   readonly cardBadge?: string;
   readonly cardTheme?: "cop" | "chrome" | "neon" | "gold" | "taxi" | "fire" | "drift" | "gulf" | "rally" | "viper" | "safari" | "pace";
+  /** Optional vertical ratio (0..1 of body shell height) for the rear number plate decal. */
+  readonly tailYRatio?: number;
 }
 
 const STANDARD_WHEELS = Object.freeze([
@@ -102,6 +104,7 @@ export const RACING_CAR_ASSETS: readonly RacingCarAsset[] = Object.freeze([
     triangleCount: 4950,
     wheelRadius: 0.25,
     wheelObjects: STANDARD_WHEELS,
+    tailYRatio: 0.31,
   }),
   Object.freeze({
     id: "toy-car-family",
@@ -141,6 +144,7 @@ export const RACING_CAR_ASSETS: readonly RacingCarAsset[] = Object.freeze([
     liveryOverride: Object.freeze({ primary: 0xd92626, accent: 0xf8fafc, metalness: 0.34, roughness: 0.22 }),
     cardBadge: "RESCUE",
     cardTheme: "fire",
+    tailYRatio: 0.31,
   }),
   Object.freeze({
     id: "class-gulf-68",

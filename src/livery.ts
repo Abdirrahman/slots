@@ -87,7 +87,7 @@ export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
     const bounds = new THREE.Box3().setFromObject(shell);
     const height = bounds.max.y - bounds.min.y;
     const centre = bounds.min.y + height * 0.45;
-    const tailY = asset.modelPath.includes("buggy") ? bounds.min.y + height * 0.31 : centre;
+    const tailY = bounds.min.y + height * (asset.tailYRatio ?? 0.45);
     const tail = new DecalGeometry(shell, new THREE.Vector3(0, tailY, bounds.min.z),
       new THREE.Euler(0, Math.PI, 0), new THREE.Vector3(0.205, 0.119, 0.24));
     numberPlate(tail);

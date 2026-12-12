@@ -581,7 +581,7 @@ body[data-input="pad"] :is(button, input, select):focus { outline: 3px solid whi
   .track-map,.standings-hud,.race-meters,.sector-chip,.traction-data,.race-callout[data-kind="stunt"] { display: none; }
   .corner-radar { top: 10px; max-width: 40%; }
   .event-message { top: auto; bottom: 90px; }
-  body[data-phase="countdown"] .race-callout { top: 10%; width: max-content; padding: 2px 14px; border-radius: 6px; border: 2px solid var(--yellow); background: #07153af0; font-size: min(7vw, 10vh); box-shadow: 0 4px 16px #000a; }
+  body[data-phase="countdown"] .race-callout { top: 7%; width: max-content; padding: 2px 13px; border-radius: 6px; border: 2px solid var(--yellow); background: #07153af0; font-size: min(6vw, 8.2vh); box-shadow: 0 4px 16px #000a; }
   body[data-phase="countdown"] .race-callout::after { display: none; }
   .launch-hud { top: 23%; bottom: auto; width: 235px; padding: 6px 8px; }
   .driving-data { width: 125px; top: 50px; bottom: auto; right: 10px; }

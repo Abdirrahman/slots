@@ -241,6 +241,7 @@ describe("moving race camera", () => {
       const b = new THREE.Vector3();
       for (const { track } of PLAYABLE_TRACKS) {
         const { group } = buildTrackView(track);
+        let checked = 0;
         for (const child of group.children) {
           if (!(child instanceof THREE.Mesh) || child instanceof THREE.InstancedMesh) continue;
           const pos = child.geometry.getAttribute("position");
@@ -254,8 +255,10 @@ describe("moving race camera", () => {
             a.fromBufferAttribute(norm, edge);
             b.fromBufferAttribute(norm, pos.count - 2 + edge);
             expect(a.angleTo(b)).toBeLessThan(0.01);
+            checked++;
           }
         }
+        expect(checked).toBeGreaterThan(0);
       }
     } finally {
       if (original === undefined) delete globals.document;

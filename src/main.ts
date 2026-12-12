@@ -1739,21 +1739,35 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         });
         updateStartLights(stage.startLights, pair.current.state.phase, pair.current.state.countdownTicksRemaining);
 
-        // Project the followed car's silhouette to screen coordinates so the high-contrast
-        // YOU marker tracks the local car cleanly above any adjacent rival during broadside loops.
+        // Hide any rival car that enters the camera's immediate near-lens bubble (or nearest lane in broadside)
+        // so it never fills a corner of the viewport or masks the player, restoring it seamlessly once clear.
+        const nearRivalClearance = cameraRig.isBroadside() ? 4.6 : 2.35;
+        for (const [id, mesh] of stage.cars.entries()) {
+          mesh.visible = id === followId || mesh.position.distanceTo(camera.position) >= nearRivalClearance;
+        }
+
+        // Project a world-space point above the followed car's silhouette so the high-contrast YOU marker
+        // scales naturally with distance and aspect ratio (desktop & portrait) and hides if behind the lens.
         const showMarker = cameraRig.isBroadside() && race.cars.length >= 2 && !isResults
           && followId === pair.current.localPlayerId && !!followedCar && !followedCar.crashRecoveryTicksRemaining
           && followedCar.result === "racing";
-        loopMarker.hidden = !showMarker;
         if (showMarker) {
           camera.updateMatrixWorld();
-          const projected = surfaceOffset(followedPose, 0.38).project(camera);
-          if (projected.z <= 1) {
-            const xPct = THREE.MathUtils.clamp((projected.x * 0.5 + 0.5) * 100, 6, 94);
-            const yPct = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * 100 - 10.5, 11, 86);
+          const centerWorld = surfaceOffset(followedPose, 0.38);
+          const aboveWorld = centerWorld.clone().addScaledVector(camera.up, 0.92);
+          const centerNdc = centerWorld.project(camera);
+          const aboveNdc = aboveWorld.project(camera);
+          if (centerNdc.z <= 1 && aboveNdc.z <= 1) {
+            const xPct = THREE.MathUtils.clamp((aboveNdc.x * 0.5 + 0.5) * 100, 6, 94);
+            const yPct = THREE.MathUtils.clamp((-aboveNdc.y * 0.5 + 0.5) * 100, 11, 86);
             loopMarker.style.left = `${xPct.toFixed(2)}%`;
             loopMarker.style.top = `${yPct.toFixed(2)}%`;
+            loopMarker.hidden = false;
+          } else {
+            loopMarker.hidden = true;
           }
+        } else {
+          loopMarker.hidden = true;
         }
 
         // Progressive peripheral speed lines (suppressed during pause & fixed broadside loop panoramas!)
@@ -1787,6 +1801,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           (followedCar?.slingshotTicks ?? 0) > 0 || (followedCar?.apexTicks ?? 0) > 0,
         );
       } else {
+        for (const mesh of stage.cars.values()) mesh.visible = true;
         loopMarker.hidden = true;
         updateStartLights(stage.startLights, pair.current.state.phase, pair.current.state.countdownTicksRemaining);
       }

@@ -24,6 +24,7 @@ import {
   PROVISIONAL_CAR_PROFILE,
   raceCarProfile,
   advanceRace,
+  applyLaunchBoosts,
   createRace,
   finishRaceWithDnfs,
   type CarInput,
@@ -82,6 +83,7 @@ export interface RoomSnapshot {
   readonly canControlRace: boolean;
   readonly canStartRace: boolean;
   readonly canRematch: boolean;
+  readonly paused?: boolean;
 }
 
 export interface RoomAdvance {
@@ -132,6 +134,9 @@ interface RaceSeatControl {
   pendingShield: boolean;
   pendingMine: boolean;
   pendingBarge: boolean;
+  pendingJump: boolean;
+  pendingZap: boolean;
+  countdownRevTicks: number;
   lastSequence: number;
   lastInputServerTick: number;
   takeoverPending: boolean;
@@ -141,7 +146,7 @@ interface RaceSeatControl {
   bestTimeEligible: boolean;
 }
 
-type InputIntent = Pick<InputCommand, "raceId" | "seq" | "laneChange" | "useBoost" | "throttle" | "brake" | "useShield" | "useMine" | "barge">;
+type InputIntent = Pick<InputCommand, "raceId" | "seq" | "laneChange" | "useBoost" | "throttle" | "brake" | "useShield" | "useMine" | "barge" | "jump" | "zap">;
 
 export class Room {
   readonly code: string;
@@ -162,6 +167,7 @@ export class Room {
   private participants: readonly string[] = [];
   private racingTicks = 0;
   private firstFinishTick: number | null = null;
+  private pausedValue = false;
   private emptySince: number | null = null;
   private nextJoinOrder = 0;
   private readonly track: Track;
@@ -381,6 +387,8 @@ export class Room {
     if (input.useShield) control.pendingShield = true;
     if (input.useMine) control.pendingMine = true;
     if (input.barge) control.pendingBarge = true;
+    if (input.jump) control.pendingJump = true;
+    if (input.zap) control.pendingZap = true;
     control.lastSequence = input.seq;
     control.lastInputServerTick = this.serverTick;
     this.version += 1;
@@ -405,9 +413,27 @@ export class Room {
     return true;
   }
 
+  /** Authoritative solo-room pause: freezes simulation, bots, countdown, and race clock cleanly! */
+  setPaused(playerId: string, paused: boolean): boolean {
+    if (this.soloConfigurationValue === null || !this.canHostAct(playerId)) return false;
+    if (this.phaseValue !== "countdown" && this.phaseValue !== "racing") return false;
+    if (this.pausedValue === paused) return true;
+    this.pausedValue = paused;
+    for (const control of this.controls.values()) {
+      control.lastInputServerTick = this.serverTick;
+    }
+    this.version += 1;
+    return true;
+  }
+
+  get paused(): boolean {
+    return this.pausedValue;
+  }
+
   rematch(playerId: string, raceId: string): boolean {
     if (!this.canHostAct(playerId) || this.phaseValue !== "results" || raceId !== this.raceIdValue) return false;
     this.phaseValue = "open";
+    this.pausedValue = false;
     this.raceIdValue = this.issueRaceId();
     this.raceValue = null;
     this.countdownRemaining = null;
@@ -422,17 +448,54 @@ export class Room {
   }
 
   advance(): RoomAdvance {
+    if (this.pausedValue && (this.phaseValue === "countdown" || this.phaseValue === "racing")) {
+      for (const control of this.controls.values()) {
+        control.lastInputServerTick = this.serverTick;
+      }
+      return { snapshotDue: false, events: [] };
+    }
     this.serverTick += 1;
     this.pruneExpiredReservations();
     this.applyControllerBoundaries();
     let events: readonly RaceEvent[] = [];
 
     if (this.phaseValue === "countdown") {
+      if (this.configurationValue.rules !== undefined) {
+        for (const control of this.controls.values()) {
+          if (control.controller !== "human") continue;
+          if (control.throttle > 0.5) control.countdownRevTicks += 1;
+          else control.countdownRevTicks = Math.max(0, control.countdownRevTicks - 1);
+        }
+      }
       this.countdownRemaining = Math.max(0, this.countdownRemaining! - 1);
       if (this.countdownRemaining === 0) {
         this.phaseValue = "racing";
         this.countdownRemaining = null;
-        for (const control of this.controls.values()) control.lastInputServerTick = this.serverTick;
+        if (this.configurationValue.rules !== undefined && this.raceValue !== null && this.raceIdValue !== null) {
+          const launches: Record<string, "good" | "perfect"> = {};
+          for (const id of this.participants) {
+            const control = this.controls.get(id);
+            if (control === undefined || control.controller !== "human" || control.throttle <= 0.5) continue;
+            if (control.countdownRevTicks >= 5 && control.countdownRevTicks <= 24) launches[id] = "perfect";
+            else if ((control.countdownRevTicks >= 2 && control.countdownRevTicks < 5)
+              || (control.countdownRevTicks > 24 && control.countdownRevTicks <= 38)) launches[id] = "good";
+          }
+          if (this.soloConfigurationValue !== null && this.soloConfigurationValue.botDifficulty !== "easy") {
+            const hard = this.soloConfigurationValue.botDifficulty === "hard";
+            for (const bot of this.configuredBots) {
+              const roll = hashRaceId(`${this.raceIdValue}:${bot.id}`) % 100;
+              if (hard && roll < 30) launches[bot.id] = "perfect";
+              else if ((hard && roll < 75) || (!hard && roll < 40)) launches[bot.id] = "good";
+            }
+          }
+          const launched = applyLaunchBoosts(this.raceValue, launches);
+          this.raceValue = launched.state;
+          events = launched.events;
+        }
+        for (const control of this.controls.values()) {
+          control.lastInputServerTick = this.serverTick;
+          control.countdownRevTicks = 0;
+        }
       }
       this.version += 1;
     } else if (this.phaseValue === "racing") {
@@ -456,10 +519,13 @@ export class Room {
             ...(control.pendingShield ? { useShield: true } : {}),
             ...(control.pendingMine ? { useMine: true } : {}),
             ...(control.pendingBarge ? { barge: true } : {}),
+            ...(control.pendingJump ? { jump: true } : {}),
+            ...(control.pendingZap ? { zap: true } : {}),
           };
         control.pendingLaneChange = undefined;
         control.pendingBoost = false;
         control.pendingShield = false; control.pendingMine = false; control.pendingBarge = false;
+        control.pendingJump = false; control.pendingZap = false;
       }
       if (this.soloConfigurationValue !== null) {
         const profile = BOT_DIFFICULTY_PROFILES[this.soloConfigurationValue.botDifficulty];
@@ -517,9 +583,10 @@ export class Room {
       lastProcessedInputSequence: control?.lastSequence ?? null,
       localConnectionGeneration: local?.connectionGeneration ?? null,
       localRole: local?.role ?? null,
-      canControlRace: control?.controller === "human" && !control.reclaimPending && this.phaseValue === "racing",
+      canControlRace: !this.pausedValue && control?.controller === "human" && !control.reclaimPending && this.phaseValue === "racing",
       canStartRace: local !== undefined && this.canHostAct(local.id) && this.phaseValue === "open",
       canRematch: local !== undefined && this.canHostAct(local.id) && this.phaseValue === "results",
+      ...(this.pausedValue ? { paused: true } : {}),
     };
   }
 
@@ -643,7 +710,9 @@ export class Room {
 
 function newControl(serverTick: number): RaceSeatControl {
   return { controller: "human", pendingLaneChange: undefined, bufferedLaneChange: undefined,
-    bufferedLaneChangeTick: 0, pendingBoost: false, throttle: 0, brake: false, pendingShield: false, pendingMine: false, pendingBarge: false, lastSequence: -1,
+    bufferedLaneChangeTick: 0, pendingBoost: false, throttle: 0, brake: false, pendingShield: false, pendingMine: false, pendingBarge: false,
+    pendingJump: false, pendingZap: false,
+    countdownRevTicks: 0, lastSequence: -1,
     lastInputServerTick: serverTick, takeoverPending: false, reclaimPending: false,
     reclaimCheckpointId: null, reclaimReady: false, bestTimeEligible: true };
 }
@@ -669,6 +738,8 @@ function clearControl(control: RaceSeatControl): void {
   control.pendingBoost = false;
   control.throttle = 0; control.brake = false;
   control.pendingShield = false; control.pendingMine = false; control.pendingBarge = false;
+  control.pendingJump = false; control.pendingZap = false;
+  control.countdownRevTicks = 0;
 }
 
 function defaultToken(): string {

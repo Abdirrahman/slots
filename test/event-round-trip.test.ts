@@ -28,7 +28,9 @@ const EVENT_TYPES: readonly RaceEvent["type"][] = [
   "checkpoint", "lap", "finish", "ordinary_collision", "blocked_lane_change", "crash",
   "respawn", "ghost_end", "power_up_collected", "shield_consumed", "boosted_impact",
   "hazard_placed", "hazard_activated", "hazard_removed", "hazard_consumed",
-  "boost_activated", "deslot_warning",
+  "boost_activated", "deslot_warning", "slingshot_activated", "apex_exit",
+  "launch_boost", "shield_deflect", "jump_activated", "side_barge",
+  "lane_locked", "strip_boost", "zap_fired", "zap_dodged", "stunt_bonus",
 ];
 
 function wrap(events: readonly RaceEvent[]): string {
@@ -61,6 +63,17 @@ function sample(type: RaceEvent["type"]): RaceEvent {
     case "hazard_consumed": return { ...timed, type, carId, hazardId: "hazard-0" };
     case "boost_activated": return { ...timed, type, carId, chargesRemaining: 1 };
     case "deslot_warning": return { ...timed, type, carId, cornerId: "corner-01" };
+    case "slingshot_activated": return { ...timed, type, carId, ticks: 24 };
+    case "apex_exit": return { ...timed, type, carId, cornerId: "corner-01", streak: 2, bonusBoost: false };
+    case "launch_boost": return { ...timed, type, carId, quality: "perfect" };
+    case "shield_deflect": return { ...timed, type, carId, sourceId: "hazard-0" };
+    case "jump_activated": return { ...timed, type, carId };
+    case "side_barge": return { ...timed, type, carId, targetCarId: otherId, direction: 1 };
+    case "lane_locked": return { ...timed, type, carId, targetCarId: otherId, ticks: 90 };
+    case "strip_boost": return { ...timed, type, carId, stripId: "dining-boost-home" };
+    case "zap_fired": return { ...timed, type, carId, targetCarId: otherId };
+    case "zap_dodged": return { ...timed, type, carId };
+    case "stunt_bonus": return { ...timed, type, carId, stuntId: "dining-under-table-loop", kind: "loop" };
   }
 }
 
@@ -78,6 +91,12 @@ describe("Race events survive the trip to the client", () => {
       expect(() => parseServerMessage(wrap([sample(type)]))).not.toThrow();
     }
     expect(() => parseServerMessage(wrap(EVENT_TYPES.map(sample)))).not.toThrow();
+    // Verify corkscrew & gap stunt_bonus variants + on-demand drop-mine round-trip cleanly
+    expect(() => parseServerMessage(wrap([
+      { tick: 4, timeSeconds: 0.13, type: "stunt_bonus", carId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", stuntId: "bedroom-helix-corkscrew", kind: "corkscrew" },
+      { tick: 5, timeSeconds: 0.17, type: "stunt_bonus", carId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", stuntId: "dining-table-gap", kind: "gap" },
+      { tick: 6, timeSeconds: 0.2, type: "hazard_placed", carId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", hazardId: "hazard-1", locationId: "drop-mine", lane: 2 },
+    ]))).not.toThrow();
   });
 
   test("each event type still maps to feedback", () => {

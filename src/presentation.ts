@@ -1,4 +1,5 @@
 import { WORKSHOP_TRACK, resolveAuthoredTrack, type AuthoredPathPoint } from "./authored-track";
+import { sampleStuntTrackPose, type StuntPoseFrame } from "./stunt-tracks";
 import { DEFAULT_RACE_LAPS } from "./multiplayer-config";
 import {
   PROVISIONAL_CAR_PROFILE,
@@ -61,6 +62,9 @@ export interface TrackPose {
   /** Roll of the Track surface about its forward direction; positive raises the Lane 3 edge. */
   readonly bank: number;
   readonly lanePosition: number;
+  /** Optional gimbal-lock-free 3D orthonormal frame for stunt circuits (360° loops, 60°+ wall banks). */
+  readonly frame?: StuntPoseFrame;
+  readonly stuntKind?: "loop" | "corkscrew" | "gap" | "bank" | "normal";
 }
 
 export interface RoadEdges {
@@ -118,6 +122,8 @@ export function sampleTrackPose(
   progress: number,
   lane: number,
 ): TrackPose {
+  const stunt = sampleStuntTrackPose(track.id, track.length, progress, lane);
+  if (stunt !== undefined) return stunt;
   const content = resolveAuthoredTrack(track);
   if (content !== undefined) {
     return sampleAuthoredPath(content.path, track.length, progress, lane);

@@ -1,9 +1,11 @@
 import { BOT_LOOKAHEAD_PROGRESS, BOT_REACTION_TICKS } from "./multiplayer-config";
 import {
   PROVISIONAL_CONTACT,
+  PROVISIONAL_CORNERING,
   PROVISIONAL_DYNAMICS,
   PROVISIONAL_GROOVERIDER,
   corneringTarget,
+  poweredSpeed,
   PROVISIONAL_DURATIONS,
   PROVISIONAL_POWER_UPS,
   PROVISIONAL_SLIPSTREAM,
@@ -132,10 +134,21 @@ export function botInput(
  * and full throttle. The fastest rivals spend a little of the grip margin,
  * then settle as soon as pressure starts building. */
 function driveBend(state: RaceState, car: CarState, profile: BotDifficultyProfile): CarInput {
+  // A driver can misjudge one entry and brake late. Decide once per bend
+  // and lap, independent of frame rate. Recovery still uses the real grip.
+  const lookahead = PROVISIONAL_CORNERING.brakingLookaheadProgress;
+  const bend = activeCorner(state.track, car.progress) ?? cornerWithin(state.track, car.progress, lookahead);
+  if (bend && !car.ghost) {
+    const risk = profile.lineWeight === 0 ? 26 : profile.defendsLane ? 4 : 12;
+    const roll = stablePhase([state.seed, car.completedLaps, car.id, bend.id].join("/"), 100);
+    const into = forwardDistance(bend.fromProgress, car.progress, state.track.length);
+    const late = into > state.track.length - lookahead || into < (profile.defendsLane ? 6 : 12);
+    if (roll < risk && late && car.deslotPressure < (profile.defendsLane ? 0.18 : 0.38)) return { throttle: 1 };
+  }
   const limit = corneringTarget(state.track, car, true);
   const margin = profile.lineWeight === 0 ? 0.9 : profile.defendsLane && car.deslotPressure < 0.1 ? 1.09 : 1;
   const goal = limit * margin;
-  const top = car.profile.topSpeedPerSecond;
+  const top = poweredSpeed(car, car.drafting ? PROVISIONAL_SLIPSTREAM.maximumBonus : 0);
   if (goal >= top && car.speed <= goal) return { throttle: 1 };
   if (car.speed > goal + 0.5) return { throttle: 0, brake: true };
   return { throttle: Math.min(1, goal / Math.max(top, 1)) };

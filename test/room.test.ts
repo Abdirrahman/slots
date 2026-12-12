@@ -157,6 +157,25 @@ describe("Room authoritative input and ticks", () => {
 
   const hostCar = (room: Room) => room.race!.cars.find((entry) => entry.id === "zhost")!;
 
+  test("queues a directional barge with its lane instead of attacking on the previous tap", () => {
+    const room = new Room({
+      code: "TEST", hostId: "host", hostName: "Host", track: { ...fastTrack, length: 400 },
+      configuration: { laps: 1, rules: "club", assist: false },
+    });
+    const raceId = beginRacing(room);
+    // Move the rival to slot two, leaving slot one available for the first tap.
+    expect(room.acceptInput("zguest", { raceId, seq: 1, laneChange: 1 })).toBe(true);
+    advance(room, 8);
+    expect(room.race!.cars.map(c => c.lane)).toEqual([0, 2]);
+    expect(room.acceptInput("host", { raceId, seq: 1, laneChange: 1 })).toBe(true);
+    expect(room.acceptInput("host", { raceId, seq: 2, laneChange: 1, barge: true })).toBe(true);
+    advance(room, room.race!.cars[0]!.profile.laneChangeDurationTicks);
+    expect(room.race!.cars[0]!.lane).toBe(1);
+    expect(room.advance().events).toContainEqual(expect.objectContaining({
+      type: "side_barge", carId: "host", targetCarId: "zguest", direction: 1,
+    }));
+  });
+
   test("holds a Lane edge pressed during a transition and starts it when the Car is free", () => {
     const { room, raceId } = laneRoom(4);
 

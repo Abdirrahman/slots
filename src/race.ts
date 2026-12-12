@@ -229,6 +229,7 @@ export const PROVISIONAL_CONTACT = Object.freeze({
 });
 export const PROVISIONAL_DURATIONS = Object.freeze({
   crashRecoveryTicks: 3 * TICKS_PER_SECOND,
+  arcadeRecoveryTicks: 2 * TICKS_PER_SECOND,
   minimumGhostTicks: 1 * TICKS_PER_SECOND,
   shieldTicks: 10 * TICKS_PER_SECOND,
   boostTicks: 3 * TICKS_PER_SECOND,
@@ -564,6 +565,22 @@ export function finishRaceWithDnfs(state: RaceState): RaceState {
   };
 }
 
+/** Top speed with current power, including the common cap on stacked effects. */
+export function poweredSpeed(car: CarState, slipstream = 0, boost = car.boostTicksRemaining > 1,
+  surge = (car.slingshotTicks ?? 0) > 1, apex = (car.apexTicks ?? 0) > 1, modern = true): number {
+  const multiplier = (boost ? PROVISIONAL_POWER_UPS.boostSpeedMultiplier : 1)
+    * (surge ? PROVISIONAL_DYNAMICS.slingshotSpeedMultiplier : 1)
+    * (apex ? PROVISIONAL_DYNAMICS.apexSpeedMultiplier : 1) * (1 + slipstream);
+  return car.profile.topSpeedPerSecond * (modern ? Math.min(PROVISIONAL_DYNAMICS.maxCombinedSpeedMultiplier, multiplier) : multiplier);
+}
+
+/** Smooth run-out as an analogue trigger eases off its stop. */
+export function motorDrag(car: CarState, throttle: number, brake: boolean): number {
+  if (brake) return car.profile.brakingPerSecondSquared;
+  const lift = car.profile.brakingPerSecondSquared * PROVISIONAL_CORNERING.liftBrakeFraction;
+  return lift + (3 - lift) * throttle ** 3;
+}
+
 function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined, slipstream: number): CarProposal {
   let shieldTicksRemaining = Math.max(0, car.shieldTicksRemaining - 1);
   let shieldCharges = car.shieldCharges ?? 0;
@@ -611,7 +628,7 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
   const airborneNow = jumpTicks > 0 || gapAirTicks > 0;
   const canBarge = !idle && !car.ghost && !airborneNow && input?.barge === true && bargeCooldown === 0;
   const activatedBoostRam = canBarge && boostTicksRemaining > 0 && input.laneChange === undefined;
-  const sideBargeTarget = dynamicRules && canBarge && boostTicksRemaining === 0 && car.laneTransition === null
+  const sideBargeTarget = dynamicRules && canBarge && !activatedBoostRam && !laneLockTicks && car.laneTransition === null
     ? sideTarget(race, car, input.laneChange) : null;
   if (activatedBoostRam) bargeTicks = 12;
   const nextBargeCooldown = activatedBoostRam ? 90 : bargeCooldown;
@@ -672,14 +689,7 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
   const boosting = boostTicksRemaining > 0;
   const slingshotting = slingshotTicks > 0;
   const apexSurging = apexTicks > 0;
-  const rawSpeedMultiplier = (boosting ? PROVISIONAL_POWER_UPS.boostSpeedMultiplier : 1)
-    * (slingshotting ? PROVISIONAL_DYNAMICS.slingshotSpeedMultiplier : 1)
-    * (apexSurging ? PROVISIONAL_DYNAMICS.apexSpeedMultiplier : 1)
-    * (1 + slipstream);
-  const speedMultiplier = dynamicRules
-    ? Math.min(PROVISIONAL_DYNAMICS.maxCombinedSpeedMultiplier, rawSpeedMultiplier)
-    : rawSpeedMultiplier;
-  const unrestricted = car.profile.topSpeedPerSecond * speedMultiplier;
+  const unrestricted = poweredSpeed(car, slipstream, boosting, slingshotting, apexSurging, dynamicRules);
   const accelMultiplier = Math.max(
     slingshotting ? PROVISIONAL_DYNAMICS.slingshotAccelMultiplier : 1,
     apexSurging ? PROVISIONAL_DYNAMICS.apexAccelMultiplier : 1,
@@ -697,8 +707,7 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
 
   // Lifting the trigger should settle the car before a bend. Losing a timed
   // boost while still on power has a gentler run-out than releasing it.
-  const drag = input?.brake || assisted ? car.profile.brakingPerSecondSquared
-    : throttle === 1 ? 3 : car.profile.brakingPerSecondSquared * PROVISIONAL_CORNERING.liftBrakeFraction;
+  const drag = motorDrag(car, throttle, !!input?.brake || assisted);
   let speed = car.speed < target
     ? Math.min(target, car.speed + car.profile.accelerationPerSecondSquared * accelMultiplier * TICK_SECONDS)
     : Math.max(target, car.speed - drag * TICK_SECONDS);
@@ -1072,7 +1081,9 @@ function respawnCars(race: RaceState, motions: CarProposal[], hazards: readonly 
       // Match the re-entry speed to the chosen lane. Starting a recovering
       // car at top speed inside a hairpin would immediately overload it.
       const entry = { ...motion.car, progress: motion.car.respawnProgress, lane, laneTransition: null };
-      motion.speed = Math.min(motion.speed, corneringTarget(race.track, entry, true));
+      // Rebuild momentum after a spill. Keep stunt retries fast enough to clear the ramp.
+      const safeSpeed = Math.min(motion.speed, corneringTarget(race.track, entry, true));
+      motion.speed = stuntAt(race.track, motion.car.progress) ? safeSpeed : safeSpeed * 0.6;
     }
     motion.distance = 0;
     motion.transition = null;
@@ -1314,7 +1325,7 @@ function crashCar(motion: CarProposal, distance: number, cause: CrashCause, sour
   motion.speed = 0;
   motion.transition = null;
   motion.contact = null;
-  motion.crashRecoveryTicksRemaining = race.configuration.rules === undefined ? PROVISIONAL_DURATIONS.crashRecoveryTicks : 36;
+  motion.crashRecoveryTicksRemaining = race.configuration.rules === undefined ? PROVISIONAL_DURATIONS.crashRecoveryTicks : PROVISIONAL_DURATIONS.arcadeRecoveryTicks;
   motion.deslotPressure = 0;
   motion.drafting = false;
   motion.draftCharge = 0;

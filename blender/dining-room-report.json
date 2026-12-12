@@ -38,7 +38,7 @@
     "Gameplay obstacle list is empty; scenery bounds checked against 1,024 road cross sections, 17 width samples and 1.4 units of car headroom."
   ],
   "assetId": "dining-table-run",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "sourceAxes": "Blender X=gameX,Y=-gameZ,Z=gameY",
   "roadSurfaceNode": "track-surface",
   "rootNode": "dining-room",
@@ -47,9 +47,9 @@
     "start-light-1",
     "start-light-2"
   ],
-  "routeSha256": "b22d9fa8335b1a174c1a518e44ca0e797a6f7d1264344e6887f3977d275602ed",
+  "routeSha256": "75957e68af8fb8dc9563406c4f5e335bd4a66d4a3bb8a7dbbb1bfcd536acc84b",
   "outputs": {
-    "src/dining-track.json": 3953,
+    "src/dining-track.json": 4027,
     "public/assets/maps/dining-table-run.glb": 5191752,
     "blender/source/dining-table-run.blend": 1442570,
     "public/assets/cards/dining-table-run.png": 194722,

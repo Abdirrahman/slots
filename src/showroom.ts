@@ -51,10 +51,10 @@ export function createShowroom(renderer: THREE.WebGLRenderer, studio: HTMLElemen
       camera.position.set(distance * Math.sin(angle), 0.34 + distance * 0.34, distance * Math.cos(angle));
       camera.lookAt(0, 0.32, 0);
       camera.updateProjectionMatrix();
-      const { clientWidth, clientHeight } = renderer.domElement;
-      renderer.setViewport(box.left, clientHeight - box.bottom, box.width, box.height);
+      const canvasBox = renderer.domElement.getBoundingClientRect();
+      renderer.setViewport(box.left - canvasBox.left, canvasBox.bottom - box.bottom, box.width, box.height);
       renderer.render(scene, camera);
-      renderer.setViewport(0, 0, clientWidth, clientHeight);
+      renderer.setViewport(0, 0, canvasBox.width, canvasBox.height);
     },
   };
 }

@@ -85,6 +85,8 @@ Draft behind another car, then switch lanes when the slingshot meter fills. Tap 
 | Cycle lighting | `L` | — |
 | Race menu or resume | `Esc` | Start |
 
+In the garage, use D-pad up/down to change modes and left/right to pick a car. The bumpers change tracks. Press X to toggle assist and A to start. In race menus, move with the D-pad, press A to select and B to go back.
+
 Solo races pause when the window loses focus. Multiplayer races stay live.
 
 Sound starts after an interaction. Settings include volume and mute controls; reduced-motion preferences are respected.

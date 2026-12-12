@@ -652,10 +652,13 @@ function addStartLine(group: THREE.Group, track: Track): THREE.Mesh[] {
   const structure = new THREE.MeshStandardMaterial({ color: COLORS.gantry, roughness: 0.45, metalness: 0.4 });
   const gantry = new THREE.Group();
   gantry.name = "start-gantry";
-  const left = surfacePoint(track, track.startFinish, INNER_LANE - 0.5, 0);
-  const right = surfacePoint(track, track.startFinish, OUTER_LANE + 0.5, 0);
+  // The grid sits on the checkered line. Put the signal bridge in front of
+  // the drivers so the entire bank of lights is visible before the start.
+  const signals = track.startFinish + 6;
+  const left = surfacePoint(track, signals, INNER_LANE - 0.5, 0);
+  const right = surfacePoint(track, signals, OUTER_LANE + 0.5, 0);
   const span = left.distanceTo(right);
-  const height = 3.4;
+  const height = 3.8;
 
   for (const base of [left, right]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, height, 0.28), structure);
@@ -677,7 +680,7 @@ function addStartLine(group: THREE.Group, track: Track): THREE.Mesh[] {
       new THREE.MeshStandardMaterial({ color: 0x3a1512, emissive: 0xff2a15, emissiveIntensity: 0.15, roughness: 0.4 }),
     );
     bulb.name = `start-light-${index}`;
-    bulb.position.copy(left.clone().lerp(right, 0.3 + index * 0.2)).setY(left.y + height - 0.05);
+    bulb.position.copy(left.clone().lerp(right, 0.3 + index * 0.2)).setY(left.y + height - 0.32);
     gantry.add(bulb);
     lights.push(bulb);
   }

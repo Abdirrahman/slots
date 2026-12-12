@@ -126,8 +126,7 @@ interface RaceSeatControl {
    * and expires once it has waited longer than `laneInputBufferTicks`. At most one edge is
    * ever held, so a Racer cannot queue a run of Lane changes out of one burst of presses.
    */
-  bufferedLaneChange: LaneChangeDirection | undefined;
-  bufferedLaneChangeTick: number;
+  bufferedLaneChange: { direction: LaneChangeDirection; barge: boolean; tick: number } | undefined;
   pendingBoost: boolean;
   throttle: number;
   brake: boolean;
@@ -332,20 +331,18 @@ export class Room {
    * ordinary change, because both leave `laneTransition` set until they finish.
    */
   private promoteBufferedLaneChange(playerId: string, control: RaceSeatControl): void {
-    if (control.bufferedLaneChange === undefined) return;
+    const edge = control.bufferedLaneChange;
+    if (!edge) return;
     const car = this.raceValue?.cars.find((candidate) => candidate.id === playerId);
-    // The comparison is inclusive: an edge held for exactly the window is still promoted,
-    // because the window is the longest legitimate wait rather than one tick past it.
-    if (car === undefined || this.serverTick - control.bufferedLaneChangeTick > laneInputBufferTicks(car.profile)) {
+    if (!car || car.result !== "racing" || car.crashRecoveryTicksRemaining || car.jumpTicks || car.gapAirTicks
+      || car.laneLockTicks || this.serverTick - edge.tick > laneInputBufferTicks(car.profile)) {
       control.bufferedLaneChange = undefined;
-      control.bufferedLaneChangeTick = 0;
       return;
     }
-    if (control.pendingLaneChange !== undefined) return;
-    if (car.result !== "racing" || car.crashRecoveryTicksRemaining > 0 || car.laneTransition !== null) return;
-    control.pendingLaneChange = control.bufferedLaneChange;
+    if (control.pendingLaneChange !== undefined || car.laneTransition !== null) return;
+    control.pendingLaneChange = edge.direction;
+    control.pendingBarge ||= edge.barge;
     control.bufferedLaneChange = undefined;
-    control.bufferedLaneChangeTick = 0;
   }
 
   acceptInput(playerId: string, input: InputIntent): boolean;
@@ -363,12 +360,12 @@ export class Room {
       if (car === undefined || car.result !== "racing" || car.crashRecoveryTicksRemaining > 0) return false;
       if (car.laneTransition === null && control.pendingLaneChange === undefined) {
         control.pendingLaneChange = input.laneChange;
+        control.pendingBarge ||= !!input.barge;
       } else if (control.bufferedLaneChange === undefined) {
         // The Car cannot take this edge on this tick, so hold it rather than drop it. A press
         // made a few frames before the current transition lands is the same intent as one made
         // a few frames after, and eating it is what made Lane changing feel unresponsive.
-        control.bufferedLaneChange = input.laneChange;
-        control.bufferedLaneChangeTick = this.serverTick;
+        control.bufferedLaneChange = { direction: input.laneChange, barge: !!input.barge, tick: this.serverTick };
       } else return false;
     }
     if (input.useBoost === true) {
@@ -386,7 +383,7 @@ export class Room {
     if (input.brake !== undefined) control.brake = input.brake;
     if (input.useShield) control.pendingShield = true;
     if (input.useMine) control.pendingMine = true;
-    if (input.barge) control.pendingBarge = true;
+    if (input.barge && input.laneChange === undefined) control.pendingBarge = true;
     if (input.jump) control.pendingJump = true;
     if (input.zap) control.pendingZap = true;
     control.lastSequence = input.seq;
@@ -711,7 +708,7 @@ export class Room {
 
 function newControl(serverTick: number): RaceSeatControl {
   return { controller: "human", pendingLaneChange: undefined, bufferedLaneChange: undefined,
-    bufferedLaneChangeTick: 0, pendingBoost: false, throttle: 0, brake: false, pendingShield: false, pendingMine: false, pendingBarge: false,
+    pendingBoost: false, throttle: 0, brake: false, pendingShield: false, pendingMine: false, pendingBarge: false,
     pendingJump: false, pendingZap: false,
     countdownRevTicks: 0, lastSequence: -1,
     lastInputServerTick: serverTick, takeoverPending: false, reclaimPending: false,
@@ -735,7 +732,6 @@ export function laneInputBufferTicks(profile: CarProfile): number {
 function clearControl(control: RaceSeatControl): void {
   control.pendingLaneChange = undefined;
   control.bufferedLaneChange = undefined;
-  control.bufferedLaneChangeTick = 0;
   control.pendingBoost = false;
   control.throttle = 0; control.brake = false;
   control.pendingShield = false; control.pendingMine = false; control.pendingBarge = false;

@@ -11,6 +11,7 @@ export interface CameraRigInput {
   readonly stageId?: string;
   readonly followedPose: TrackPose;
   readonly followedCar: CarState | undefined;
+  readonly displaySpeed?: number;
   readonly carWorldPos?: THREE.Vector3 | null;
   readonly wreckPos: THREE.Vector3 | null;
   /** Interpolated position used to draw the car, including the lap seam. */
@@ -91,7 +92,7 @@ export class RaceCameraRig {
     if (recovering && this.recoverySeconds === 0) this.crashAttitude.copy(camera.quaternion);
     this.recoverySeconds = recovering ? this.recoverySeconds + dt : 0;
     this.lane = lerp(this.lane ?? followedPose.lanePosition, followedPose.lanePosition, 1 - Math.exp(-11 * dt));
-    const speed = (followedCar?.speed ?? 0) / Math.max(1, followedCar?.profile.topSpeedPerSecond ?? 18);
+    const speed = (input.displaySpeed ?? followedCar?.speed ?? 0) / Math.max(1, followedCar?.profile.topSpeedPerSecond ?? 18);
     const surge = (followedCar?.boostTicksRemaining ?? 0) > 0 ? 1
       : (followedCar?.slingshotTicks ?? 0) > 0 || (followedCar?.apexTicks ?? 0) > 0 ? 0.5 : 0;
     this.speed = lerp(this.speed, clamp(speed, 0, 1.1), first ? 1 : 1 - Math.exp(-6 * dt));
@@ -99,10 +100,11 @@ export class RaceCameraRig {
     const bumper = cameraMode === 1;
     const bonnet = cameraMode === 2;
     const wide = cameraMode === 3;
+    const portrait = bonnet ? 0 : smoothstep(1 - camera.aspect, 0, 0.55);
     const fov = wide ? 54 : bonnet ? 76 : bumper ? 69 : 58;
     const widening = reducedMotion || cameraMode > 1 ? 0 : this.speed * 7 + this.surge * 6;
     this.victoryOrbitSeconds = isResults && !reducedMotion ? this.victoryOrbitSeconds + dt : 0;
-    camera.fov = this.victoryOrbitSeconds > 0 ? 46 : fov + widening;
+    camera.fov = this.victoryOrbitSeconds > 0 ? 46 : fov + widening + portrait * 8;
     this.overview = false;
     if (this.victoryOrbitSeconds > 0) {
       camera.updateProjectionMatrix();
@@ -148,8 +150,8 @@ export class RaceCameraRig {
 
     // Pull the lens inside the arc at the crest. A straight arm would put the
     // camera behind the underside of a tight loop, especially in the outside lane.
-    const back = lerp(bumper ? 2.7 : wide ? 7.7 : 4.1, 2.64, bend);
-    const height = lerp(bumper ? 1.24 : wide ? 4.2 : 2.12, 2.36, bend);
+    const back = lerp(bumper ? 2.7 : wide ? 7.7 : 4.1, 2.64, bend) + portrait * 1.1 * (1 - bend);
+    const height = lerp(bumper ? 1.24 : wide ? 4.2 : 2.12, 2.36, bend) + portrait * 0.4 * (1 - bend);
     const aim = surfaceOffset(sampleTrackPose(track, progress, this.lane), 0.36 + lift * 0.42);
     const impulse = reducedMotion ? 0 : clamp(input.cameraImpulse, 0, 0.4) * 0.35;
     const arm = up.clone().multiplyScalar(height + lift * 0.64 + impulse).addScaledVector(forward, -back);
@@ -157,7 +159,7 @@ export class RaceCameraRig {
       const roll = smoothstep(1 - up.y, 0.1, 1);
       arm.lerp(up.clone().multiplyScalar(2.8).addScaledVector(forward, -4.5), roll);
     }
-    let rise = (wide ? 0.18 : 0.36) + 0.13 * crest;
+    let rise = (wide ? 0.18 : 0.36) + 0.13 * crest - portrait * 0.16;
 
     if (reducedMotion || wide) {
       camera.up.set(0, 1, 0);
@@ -172,7 +174,11 @@ export class RaceCameraRig {
         const entry = sampleTrackPose(track, stunt.fromProgress, 1.5);
         const side = new THREE.Vector3(Math.cos(entry.heading), 0, -Math.sin(entry.heading));
         if (side.dot(entry) > 0) side.negate();
-        const spectator = side.multiplyScalar(8.5).addScaledVector(up, 3.8);
+        // The returning leg crosses the broadside sightline on entry.
+        // Stay close to the slot until the car clears it, then swing out.
+        const open = smoothstep(t / duration, 0.32, 0.58);
+        const spectator = side.multiplyScalar(lerp(1.75, 8.5, open)).addScaledVector(up, lerp(2.15, 3.8, open))
+          .addScaledVector(forward, -2.4 * (1 - open));
         arm.lerp(spectator, blend);
         rise *= 1 - blend;
         this.overview = blend > 0.4;

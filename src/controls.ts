@@ -1,4 +1,4 @@
-import { PROVISIONAL_GROOVERIDER, type CarState, type LaneChangeDirection, type RaceState } from "./race";
+import { motorDrag, poweredSpeed, PROVISIONAL_DYNAMICS, PROVISIONAL_GROOVERIDER, TICK_SECONDS, type CarState, type LaneChangeDirection, type RaceState } from "./race";
 
 interface KeyboardTarget {
   readonly tagName: string;
@@ -45,4 +45,18 @@ export function stickDirection(x: number, previous: -1 | 0 | 1): -1 | 0 | 1 {
   if (x >= 0.58) return 1;
   if (x <= -0.58) return -1;
   return Math.abs(x) < 0.3 ? 0 : previous;
+}
+
+/** Extrapolate instruments and engine tone for at most two ticks. The server
+ * still owns progress, contacts, grip, lap timing and the displayed records. */
+export function instrumentSpeed(car: CarState, throttle: number, brake: boolean, elapsed: number): number {
+  if (car.result !== "racing" || car.crashRecoveryTicksRemaining || car.gapAirTicks || car.ghost
+    || car.ordinaryContact || car.drafting) return car.speed;
+  const dt = Math.min(2 * TICK_SECONDS, Math.max(0, elapsed) + TICK_SECONDS / 2);
+  const target = brake ? 0 : poweredSpeed(car) * throttle;
+  const acceleration = car.profile.accelerationPerSecondSquared * Math.max(
+    car.slingshotTicks ? PROVISIONAL_DYNAMICS.slingshotAccelMultiplier : 1,
+    car.apexTicks ? PROVISIONAL_DYNAMICS.apexAccelMultiplier : 1);
+  return car.speed < target ? Math.min(target, car.speed + acceleration * dt)
+    : Math.max(target, car.speed - motorDrag(car, throttle, brake) * dt);
 }

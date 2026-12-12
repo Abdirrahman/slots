@@ -7,7 +7,7 @@ import { stuntAt } from "./track-stunts";
 import { placeOnSurface, surfaceOffset } from "./track-view";
 
 const TRAIL_SEGMENTS = 18;
-const TRAIL_HALF_WIDTH = 0.14;
+const TRAIL_HALF_WIDTH = 0.075;
 
 interface CarRibbonPair {
   readonly left: RibbonTrail;
@@ -47,8 +47,9 @@ class RibbonTrail {
         attribute float alpha;
         varying float vAlpha;
         void main() {
-          vAlpha = alpha;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 viewPosition = modelViewMatrix * vec4(position, 1.0);
+          vAlpha = alpha * smoothstep(1.4, 3.8, -viewPosition.z);
+          gl_Position = projectionMatrix * viewPosition;
         }`,
       fragmentShader: `
         uniform vec3 color;
@@ -274,8 +275,8 @@ export function createRaceVfx(scene: THREE.Scene) {
       // Update twin 3D light-streak ribbons from rear taillights/wingtips.
       // Suppress ribbons inside 360° loops and chasm gaps so straight chords never slice loop centers or tabletops!
       const suppressRibbon = stuntKind === "loop" || stuntKind === "gap" || (state.gapAirTicks ?? 0) > 0;
-      const showTrails = !reduced && active && !suppressRibbon && (boosting || slingshotting || apexSurging || barging || airborne || state.speed > state.profile.topSpeedPerSecond * 1.03);
-      const trailColor = laneLocked ? 0xb77dff : barging ? 0xffd166 : boosting ? 0x52dcff : slingshotting ? 0x4df5c8 : apexSurging ? 0xffbf47 : airborne ? 0x8beeff : 0xff7b42;
+      const showTrails = !reduced && active && !suppressRibbon && !airborne && (boosting || slingshotting || apexSurging || barging || state.speed > state.profile.topSpeedPerSecond * 1.03);
+      const trailColor = laneLocked ? 0xb77dff : barging ? 0xffd166 : boosting ? 0x52dcff : slingshotting ? 0x4df5c8 : apexSurging ? 0xffbf47 : 0xff7b42;
       right.set(1, 0, 0).applyQuaternion(car.quaternion);
       const halfLen = (car.userData.halfLen as number | undefined) ?? 1.18;
       if (seconds > 0) {

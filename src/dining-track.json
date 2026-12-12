@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "dining-table-run",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "length": 340.285533,
   "lanes": [
     {
@@ -123,10 +123,10 @@
       "fromProgress": 83.122242,
       "toProgress": 174.079521,
       "laneSpeedLimits": [
-        19,
-        18,
-        17,
-        16
+        16,
+        15,
+        14,
+        11.6
       ]
     },
     {
@@ -134,10 +134,10 @@
       "fromProgress": 252.300031,
       "toProgress": 0,
       "laneSpeedLimits": [
-        19,
-        18,
-        17,
-        16
+        16,
+        15,
+        14,
+        11.6
       ]
     }
   ],

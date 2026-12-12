@@ -288,7 +288,7 @@ export function addDiningPlaceSettings(
   ctx.fillText("SLOTS", 24, 110);
   ctx.fillStyle = "#f2f6ff";
   ctx.font = "bold 32px sans-serif";
-  ctx.fillText("POWER  /  9V", 26, 154);
+  ctx.fillText("POWER  /  DC", 26, 154);
   for (let i = 0; i < 8; i++) ctx.fillRect(355 + i * 17, 46, 7, 111);
   ctx.fillStyle = "#06112a";
   for (let i = 0; i < 18; i++) ctx.fillRect(28 + i * 26, 188, 15, 48);

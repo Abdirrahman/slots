@@ -48,7 +48,7 @@ export function selectPriorityBanner(params: {
   readonly corner: { readonly inside: boolean; readonly distanceMeters: number; readonly turnRight: boolean; readonly overspeed: boolean } | null;
 }): BannerAlert | null {
   if (params.incomingZap) {
-    return { arrow: "⚡", label: "ZAP INCOMING!", detail: "PRESS SHIFT TO JUMP", kind: "danger" };
+    return { arrow: "⚡︎", label: "ZAP INCOMING!", detail: "PRESS SHIFT TO JUMP", kind: "danger" };
   }
   if (params.nearStunt !== null) {
     const s = params.nearStunt;
@@ -58,7 +58,7 @@ export function selectPriorityBanner(params: {
     if (s.kind === "corkscrew") {
       return { arrow: "↺", label: "360° CORKSCREW — STAY PINNED!", detail: s.inside ? "BARREL ROLL!" : `${s.distanceMeters}m`, kind: "stunt" };
     }
-    return { arrow: "⤴", label: "CHASM JUMP — HOLD SPEED!", detail: s.inside ? "AIRBORNE!" : `${s.distanceMeters}m`, kind: "stunt" };
+    return { arrow: "⤴︎", label: "CHASM JUMP — HOLD SPEED!", detail: s.inside ? "AIRBORNE!" : `${s.distanceMeters}m`, kind: "stunt" };
   }
   if (params.corner !== null) {
     const c = params.corner;
@@ -81,7 +81,7 @@ export function cornerAdvice(corner: CornerPreview, car: CarState, activeLimit: 
   const preview = Math.min(corner.laneLimits[car.lane], corner.laneLimits[car.laneTransition?.to ?? car.lane]);
   const target = corner.inside ? activeLimit : preview;
   const excess = car.speed ** 2 - target ** 2;
-  if (excess <= 0) return null;
+  if (car.speed <= target * (1 + PROVISIONAL_CORNERING.overspeedTolerance)) return null;
   const braking = excess / (2 * car.profile.brakingPerSecondSquared);
   const lift = braking / PROVISIONAL_CORNERING.liftBrakeFraction;
   const distance = corner.inside ? 0 : corner.distance;

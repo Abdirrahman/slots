@@ -73,20 +73,34 @@ describe("moving race camera", () => {
     });
   }
 
-  test("the moving chase sightline clears both sides of the track at each loop crest", () => {
-    const original = globalThis.document;
-    const context = new Proxy({}, { get: () => () => undefined });
-    const element = { getContext: () => context };
-    const globals = globalThis as Record<string, unknown>;
-    globals.document ??= { createElement: () => element };
-    try {
-      const ray = new THREE.Raycaster();
-      for (const { track } of PLAYABLE_TRACKS) {
-        const loop = stuntsForTrack(track).find((s) => s.kind === "loop");
-        if (!loop) continue;
+  for (const { track } of PLAYABLE_TRACKS) {
+    const loop = stuntsForTrack(track).find((s) => s.kind === "loop");
+    if (!loop) continue;
+    test(`${track.id} chase, wide and reduced-motion sightlines clear the loop`, () => {
+      const original = globalThis.document;
+      const context = new Proxy({}, { get: () => () => undefined });
+      const element = { getContext: () => context };
+      const globals = globalThis as Record<string, unknown>;
+      globals.document ??= { createElement: () => element };
+      try {
+        const ray = new THREE.Raycaster();
         const { group } = buildTrackView(track);
         group.updateMatrixWorld(true);
         const mid = (loop.fromProgress + loop.toProgress) / 2;
+        const road = group.children.filter(obj => obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh));
+        for (const lane of [0, 1, 2, 3] as const) {
+          for (const mode of [{ reducedMotion: true }, { cameraMode: 3 }]) {
+            const { camera, update } = racer(track, lane);
+            for (let p = loop.fromProgress - 2; p <= loop.toProgress + 2; p += 1) {
+              const pose = update(p, mode);
+              const delta = surfaceOffset(pose, 0.38).sub(camera.position);
+              ray.far = delta.length() - 0.2;
+              ray.near = camera.near;
+              ray.set(camera.position, delta.normalize());
+              expect(ray.intersectObjects(road, false).length).toBe(0);
+            }
+          }
+        }
         for (const lane of [0, 1, 2, 3, "changing"] as const) {
           const { camera, update } = racer(track, lane === "changing" ? 2 : lane);
           for (let p = mid - 6; p <= mid + 6; p += 0.5) {
@@ -99,11 +113,11 @@ describe("moving race camera", () => {
             expect(ray.intersectObject(group, true)).toHaveLength(0);
           }
         }
+      } finally {
+        if (original === undefined) delete globals.document;
       }
-    } finally {
-      if (original === undefined) delete globals.document;
-    }
-  });
+    });
+  }
 
   test("reduced motion holds a level horizon and constant lens even through a boosted loop", () => {
     const { camera, car, update } = racer(DINING_LOOP_TRACK, 0);

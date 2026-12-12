@@ -22,7 +22,8 @@ function transfer(asset: RacingCarAsset): THREE.CanvasTexture {
   ctx.fillStyle = "#fff";
   ctx.font = "900 146px sans-serif";
   ctx.textAlign = "center";
-  const number = asset.displayName.match(/\d+/)?.[0] ?? "SR";
+  const number = asset.displayName.match(/\d+/)?.[0] ?? asset.id.match(/-(\d+)$/)?.[1]
+    ?? (asset.id.startsWith("r2-car-prototype") ? "64" : asset.id.startsWith("r2-car-gt") ? "91" : "SR");
   ctx.fillText(number.padStart(2, "0"), 343, 180);
   ctx.fillRect(505, 55, 158, 8);
   ctx.fillRect(505, 186, 158, 8);
@@ -38,17 +39,51 @@ function transfer(asset: RacingCarAsset): THREE.CanvasTexture {
 }
 
 export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
-  model.updateMatrixWorld(true);
-  const body = model.children.flatMap(o => o.children.length ? o.children : [o]).find(o =>
-    o instanceof THREE.Mesh && o.name.includes("moulded-body"));
-  if (body instanceof THREE.Mesh) {
+  let shell: THREE.Mesh | undefined;
+  let customRoof: THREE.Mesh | undefined;
+  model.traverse(part => {
+    if (!(part instanceof THREE.Mesh)) return;
+    if (part.name.endsWith("-body")) shell = part;
+    if (part.name.endsWith("-roof-number")) {
+      // Vertex positions are baked into the model. Turn the digits about
+      // their own centre, not the car origin or the roundel moves off the roof.
+      const bounds = new THREE.Box3().setFromObject(part);
+      if (asset.id.startsWith("class-")) {
+        // A numbered special edition shares the base mesh, not its racing number.
+        // Sample just the number plate from the same ink used on its doors.
+        part.visible = false;
+        const plate = new THREE.PlaneGeometry(0.25, 0.15);
+        const uv = plate.attributes.uv!;
+        for (let i = 0; i < uv.count; i++) {
+          const x = uv.getX(i);
+          const y = uv.getY(i);
+          uv.setXY(i, (218 + 249 * x + 58 - 0.35 * (203 - 148 * y)) / 768, 1 - (203 - 148 * y) / 256);
+        }
+        customRoof = new THREE.Mesh(plate, new THREE.MeshBasicMaterial({ map: transfer(asset) }));
+        customRoof.name = "roof-transfer";
+        bounds.getCenter(customRoof.position);
+        customRoof.position.y = bounds.max.y;
+        customRoof.rotation.set(-Math.PI / 2, 0, Math.PI);
+        return;
+      }
+      part.rotation.y += Math.PI;
+      part.position.x += bounds.min.x + bounds.max.x;
+      part.position.z += bounds.min.z + bounds.max.z;
+    }
+  });
+  if (customRoof) model.add(customRoof);
+  if (shell) {
+    model.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(shell);
+    const height = bounds.max.y - bounds.min.y;
+    const centre = bounds.min.y + height * 0.45;
     const ink = new THREE.MeshStandardMaterial({
       map: transfer(asset), alphaTest: 0.45, roughness: 0.42, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3,
     });
     for (const side of [-1, 1]) {
-      const graphic = new THREE.Mesh(new DecalGeometry(body,
-        new THREE.Vector3(side * 0.47, 0.30, -0.005),
-        new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(0.76, 0.25, 0.20)), ink);
+      const graphic = new THREE.Mesh(new DecalGeometry(shell,
+        new THREE.Vector3(side < 0 ? bounds.min.x : bounds.max.x, centre, 0),
+        new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(0.76, height * 0.62, 0.24)), ink);
       graphic.name = "door-transfer";
       model.add(graphic);
     }

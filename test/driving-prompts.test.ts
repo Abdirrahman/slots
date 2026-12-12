@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { primaryItem, stickDirection } from "../src/controls";
+import { instrumentSpeed, primaryItem, stickDirection } from "../src/controls";
 import { cornerAdvice, obstacleAdvice } from "../src/hud";
 import { SYNTHETIC_CIRCULAR_TRACK, createRace, raceCarProfile, type CornerPreview } from "../src/race";
 
@@ -49,4 +49,13 @@ test("corner advice scales from lift to brake, and respects the magnet strip's a
   expect(cornerAdvice({ ...corner, distance: 3 }, car, Infinity)?.label).toBe("Brake");
   expect(cornerAdvice({ ...corner, inside: true }, car, 20)).toBeNull();
   expect(cornerAdvice(corner, { ...car, lane: 3 }, Infinity)).toBeNull();
+});
+
+test("instruments react before the next tick without predicting through collisions or pauses", () => {
+  const rolling = { ...car, speed: 12 };
+  expect(instrumentSpeed(rolling, 1, false, 0)).toBeGreaterThan(12);
+  expect(instrumentSpeed(rolling, 0, false, 0)).toBeLessThan(12);
+  expect(instrumentSpeed(rolling, 0, true, 0)).toBeLessThan(instrumentSpeed(rolling, 0, false, 0));
+  expect(instrumentSpeed(rolling, 0, true, 5)).toBe(instrumentSpeed(rolling, 0, true, 2 / 30));
+  expect(instrumentSpeed({ ...rolling, crashRecoveryTicksRemaining: 20 }, 1, false, 0.05)).toBe(12);
 });

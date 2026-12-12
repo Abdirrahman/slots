@@ -54,7 +54,7 @@ def route_document():
     for i,c in enumerate(CONTROLS):
         path.append(dict(progress=round(progress,6),x=c[0],y=c[1],z=c[2],bank=c[3]))
         progress+=distances[i]/WORLD_PER_PROGRESS
-    return {'schemaVersion':1,'id':'dining-table-run','version':'1.0.0','length':round(length,6),
+    return {'schemaVersion':1,'id':'dining-table-run','version':'1.1.0','length':round(length,6),
       'lanes':[{'index':i} for i in range(4)],'startFinish':0,
       'checkpoints':[{'id':'checkpoint-east-bridge','progress':path[5]['progress']},
        {'id':'checkpoint-table-tunnel','progress':path[8]['progress']},
@@ -64,8 +64,8 @@ def route_document():
        for key,progress,radius in [('pickup-bridge',60,10),('pickup-home',30,12),('pickup-table',187,6),('pickup-west',233,10)]],
       'hazardPlacementLocations':[{'id':key,'progress':round(length*f,6),'allowedLanes':[0,1,2,3]}
        for key,f in [('hazard-bridge',.39),('hazard-home',.13),('hazard-table',.65),('hazard-west',.87)]],
-      'corners':[{'id':'corner-east','fromProgress':path[3]['progress'],'toProgress':path[7]['progress'],'laneSpeedLimits':[19,18,17,16]},
-       {'id':'corner-west','fromProgress':path[10]['progress'],'toProgress':path[0]['progress'],'laneSpeedLimits':[19,18,17,16]}],
+      'corners':[{'id':'corner-east','fromProgress':path[3]['progress'],'toProgress':path[7]['progress'],'laneSpeedLimits':[16,15,14,11.6]},
+       {'id':'corner-west','fromProgress':path[10]['progress'],'toProgress':path[0]['progress'],'laneSpeedLimits':[16,15,14,11.6]}],
       'presentation':{'path':path}}
 
 ROUTE=route_document()

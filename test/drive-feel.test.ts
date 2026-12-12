@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PLAYABLE_TRACKS, trackById } from "../src/authored-track";
 import { botInput } from "../src/bot";
 import {
+  motorDrag,
   PROVISIONAL_DYNAMICS,
   SYNTHETIC_CIRCULAR_TRACK,
   advanceRace,
@@ -58,9 +59,19 @@ describe("manual slot controls", () => {
     expect(hit.events[0]).toMatchObject({ targetCarId: "right", direction: 1 });
     expect(hit.state.cars[1]!.laneTransition).toBeNull();
     expect(hit.state.cars[2]!.laneTransition?.to).toBe(3);
+    const boosted = advanceRace({ ...state, cars: state.cars.map(c =>
+      c.id === "me" ? { ...c, boostTicksRemaining: 14 } : c) }, input);
+    expect(boosted.events[0]).toMatchObject({ type: "side_barge", targetCarId: "right", direction: 1 });
     const clear = advanceRace({ ...state, cars: state.cars.slice(0, 2) }, input);
     expect(clear.state.cars[1]!.laneTransition?.to).toBe(2);
     expect(clear.state.cars[1]!.bargeCooldown).toBe(0);
+  });
+
+  test("the last percent of analogue throttle does not switch to full lift drag", () => {
+    const car = grid([{ id: "driver", lane: 1 }]).cars[0]!;
+    expect(motorDrag(car, 0.99, false) - motorDrag(car, 1, false)).toBeLessThan(0.4);
+    expect(motorDrag(car, 0.5, false)).toBeGreaterThan(motorDrag(car, 0.95, false));
+    expect(motorDrag(car, 0, false)).toBeLessThan(motorDrag(car, 0, true));
   });
 
   test("bumper contact holds a steady tow until the player pulls out to pass", () => {
@@ -78,7 +89,7 @@ describe("manual slot controls", () => {
     expect(pass.events.some((event) => event.type === "slingshot_activated")).toBe(true);
   });
 
-  test("re-slotting retains the lane and clears pressure all the way through re-entry", () => {
+  test("re-slotting retains the lane but requires rebuilding momentum", () => {
     const track: Track = {
       ...SYNTHETIC_CIRCULAR_TRACK,
       corners: [{ id: "turn", fromProgress: 10, toProgress: 105, laneSpeedLimits: [16, 14, 12, 10] }],
@@ -92,7 +103,7 @@ describe("manual slot controls", () => {
     for (let tick = 0; tick < recovery; tick++) state = advanceRace(state, {}).state;
     expect(state.cars[0]!.ghost).toBe(true);
     expect(state.cars[0]!.lane).toBe(1);
-    expect(state.cars[0]!.speed).toBeCloseTo(gripLimit(state, state.cars[0]!));
+    expect(state.cars[0]!.speed).toBeCloseTo(gripLimit(state, state.cars[0]!) * 0.6);
     for (let tick = 0; tick < 30; tick++) state = advanceRace(state, { a: { throttle: 1 } }).state;
     expect(state.cars[0]).toMatchObject({ ghost: false, deslotPressure: 0, crashRecoveryTicksRemaining: 0 });
   });
@@ -121,6 +132,7 @@ for (const voltage of [3, 6, 9] as const) {
       const configuration = { laps: 2, voltage, rules: "club", assist: false } as const;
       const start = (count: number) => createRace({ track, configuration, cars: cars.slice(0, count), seed: 1 });
       let player = start(1);
+      let pinned = start(1);
       let pack = start(4);
       let crashes = 0;
       let blocked = 0;
@@ -130,6 +142,11 @@ for (const voltage of [3, 6, 9] as const) {
         player = run.state;
         crashes += run.events.filter((event) => event.type === "crash").length;
       }
+      for (let tick = 0; tick < 2700 && pinned.status === "racing"; tick++) {
+        pinned = advanceRace(pinned, { bot0: { throttle: 1 } }).state;
+      }
+      expect(pinned.status).toBe("finished");
+      expect(player.cars[0]!.finishedAtSeconds!).toBeLessThan(pinned.cars[0]!.finishedAtSeconds! * 0.96);
       for (let tick = 0; tick < 2700 && pack.status === "racing"; tick++) {
         const step = advanceRace(pack, Object.fromEntries(pack.cars.map((car) => [car.id, botInput(pack, car.id)])));
         pack = step.state;

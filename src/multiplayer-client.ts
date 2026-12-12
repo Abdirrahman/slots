@@ -23,7 +23,7 @@ import {
   type ServerRaceEventsMessage,
   type ServerSnapshotMessage as ProtocolSnapshotMessage,
 } from "./protocol";
-import { CRASH_CAUSES, PROVISIONAL_CORNERING, PROVISIONAL_DURATIONS, PROVISIONAL_POWER_UPS, TICKS_PER_SECOND, automaticSpeedTarget, type CarState, type LaneChangeDirection, type LaneIndex, type RaceEvent, type RaceState } from "./race";
+import { CRASH_CAUSES, PROVISIONAL_CORNERING, PROVISIONAL_DURATIONS, PROVISIONAL_DYNAMICS, PROVISIONAL_GROOVERIDER, PROVISIONAL_POWER_UPS, TICKS_PER_SECOND, automaticSpeedTarget, type CarState, type LaneChangeDirection, type LaneIndex, type RaceEvent, type RaceState } from "./race";
 import type { RoomSnapshot } from "./room";
 import { isRacingCarAssetId } from "./racing-assets";
 import { interpolateCarMotion, lanePosition, sampleTrackPose, type CarMotion, type TrackPose } from "./presentation";
@@ -114,13 +114,13 @@ export function snapshotCarMotion(pair: SnapshotPair, carId: string, alpha: numb
   const settled: CarMotion = { progress: current.progress, lane: lanePosition(current) };
   if (current.result !== "racing") return settled;
   const previousRace = pair.previous?.state.race;
-  const previous = previousRace?.track.id === currentRace.track.id ? findCar(previousRace, carId) : undefined;
+  const previous = previousRace?.track.id === currentRace.track.id && pair.previous?.raceId === pair.current.raceId
+    ? findCar(previousRace, carId) : undefined;
   if (
     previous === undefined
     || current.crashRecoveryTicksRemaining > 0
-    || current.ghost
     || previous.crashRecoveryTicksRemaining > 0
-    || previous.ghost !== current.ghost
+    || (!previous.ghost && current.ghost)
   ) return settled;
   return interpolateCarMotion(currentRace.track, previous, current, alpha);
 }
@@ -161,13 +161,144 @@ export function predictLocalLane(
     const progress = car.laneTransition.progress + (car.laneTransition.phase === "returning" ? -advanced : advanced);
     return lanePosition({ lane: car.lane, laneTransition: { ...car.laneTransition, progress: clamp(progress, 0, 1) } });
   }
-  if (laneChange === undefined) return lanePosition(car);
+  if (laneChange === undefined || (car.jumpTicks ?? 0) > 0 || (car.gapAirTicks ?? 0) > 0 || (car.laneLockTicks ?? 0) > 0) return lanePosition(car);
   const to = car.lane + laneChange;
   if (to < 0 || to > 3) return lanePosition(car);
   return lanePosition({
     lane: car.lane,
     laneTransition: { from: car.lane, to: to as LaneIndex, progress: clamp(advanced, 0, 1), phase: "changing" },
   });
+}
+
+interface RenderMotion extends CarMotion {
+  readonly jumpTicks: number;
+  readonly bargeTicks: number;
+  readonly gapLaunchSpeed: number;
+}
+
+interface MotionFrame {
+  readonly tick: number;
+  motion(car: CarState): RenderMotion;
+}
+
+const TICK_MS = 1_000 / TICKS_PER_SECOND;
+
+/**
+ * Play all cars and the replay ghost on one simulation clock. Restarting a lerp at
+ * every packet makes the camera hitch on an early packet and stop on a late one.
+ * Keep enough snapshots for one send interval plus a small jitter allowance.
+ * Only the local lane can run ahead of the buffered playhead.
+ */
+export class RaceMotionTimeline {
+  private readonly history: ServerSnapshotMessage[] = [];
+  private origin = 0;
+  private targetOrigin = 0;
+  private interval = SNAPSHOT_INTERVAL_TICKS;
+  private frameAt = 0;
+  private tick = 0;
+  private localLane: number | undefined;
+
+  /** Feed accepted snapshots only. Times use the same millisecond clock as requestAnimationFrame. */
+  push(message: ServerSnapshotMessage, receivedAt: number, intervalTicks = SNAPSHOT_INTERVAL_TICKS): void {
+    const previous = this.history.at(-1);
+    const origin = receivedAt - message.simulationTick * TICK_MS;
+    if (!previous || previous.roomCode !== message.roomCode || previous.raceId !== message.raceId
+      || previous.connectionGeneration !== message.connectionGeneration
+      || previous.state.phase !== message.state.phase || previous.state.paused !== message.state.paused
+      || previous.state.race?.track.id !== message.state.race?.track.id
+      || message.simulationTick - previous.simulationTick > TICKS_PER_SECOND / 4) {
+      this.history.length = 0;
+      this.origin = this.targetOrigin = origin;
+      this.frameAt = receivedAt;
+      this.tick = message.simulationTick;
+      this.localLane = undefined;
+    } else if (message.simulationTick === previous.simulationTick) {
+      // A join or control change can produce a second packet with no physics step.
+      this.history.pop();
+    } else {
+      this.targetOrigin = origin;
+      // The server can sleep without advancing any simulation ticks. A large
+      // clock step would otherwise pin playback to packet arrivals for seconds.
+      if (Math.abs(origin - this.origin) > 5 * TICK_MS) this.origin = origin;
+    }
+    this.interval = intervalTicks;
+    this.history.push(message);
+    // Rendering may have stopped in a background tab while packets kept arriving.
+    if (this.history.length > this.interval + 3) this.history.shift();
+  }
+
+  sample(at: number, pendingLane?: LaneChangeDirection, pressedAt = at): MotionFrame {
+    const latest = this.history.at(-1)!;
+    const elapsed = Math.max(0, at - this.frameAt);
+    this.frameAt = Math.max(at, this.frameAt);
+    // Slew toward the server's clock without passing packet jitter on to the camera.
+    const correction = (this.targetOrigin - this.origin) * (1 - Math.exp(-elapsed / 350));
+    this.origin += clamp(correction, -elapsed * 0.06, elapsed * 0.06);
+    const liveTick = (at - this.origin) / TICK_MS;
+    const moving = latest.state.phase === "racing" && !latest.state.paused;
+    const delay = this.interval + (this.interval === 1 ? 0.25 : 0.6);
+    this.tick = moving
+      ? clamp(liveTick - delay, Math.max(this.tick, this.history[0]!.simulationTick), latest.simulationTick)
+      : latest.simulationTick;
+
+    while (this.history.length > 2 && this.history[1]!.simulationTick <= this.tick) this.history.shift();
+    const before = this.history[0]!;
+    const after = this.history[1] ?? before;
+    const span = after.simulationTick - before.simulationTick;
+    const offset = this.tick - before.simulationTick;
+    const local = latest.state.race?.cars.find((car) => car.id === latest.localPlayerId);
+    if (moving && latest.state.canControlRace && local?.result === "racing" && !local.crashRecoveryTicksRemaining) {
+      // Start a speculative change at the actual press, never the preceding
+      // packet. Acknowledgements and blocked returns obey the same maximum
+      // lateral speed as the visual smoothstep (peak derivative 1.5).
+      const age = pendingLane !== undefined && !local.laneTransition
+        ? (at - pressedAt) / TICK_MS
+        : liveTick - latest.simulationTick;
+      const desired = predictLocalLane(local, clamp(age, 0, SNAPSHOT_INTERVAL_TICKS) / TICKS_PER_SECOND, pendingLane);
+      const last = this.localLane ?? lanePosition(local);
+      const step = 1.5 * elapsed / (TICK_MS * local.profile.laneChangeDurationTicks);
+      const transition = local.laneTransition;
+      const direction = transition?.phase === "changing" ? transition.to - transition.from : 0;
+      this.localLane = direction * (desired - last) < 0 ? last : clamp(desired, last - step, last + step);
+    } else {
+      this.localLane = undefined;
+    }
+    const localLane = this.localLane;
+    return {
+      tick: this.tick,
+      motion(car) {
+        const a = before.state.race && findCar(before.state.race, car.id);
+        const b = after.state.race && findCar(after.state.race, car.id);
+        const lane = car.id === latest.localPlayerId ? localLane : undefined;
+        const resumed = a && b && (a.crashRecoveryTicksRemaining > 0 || (!a.ghost && b.ghost));
+        if (!a || !b || !span || car.result !== "racing" || car.crashRecoveryTicksRemaining
+          || resumed || b.crashRecoveryTicksRemaining) {
+          // Hold the first post-crash position until playback catches up to it.
+          // Using a newer ghost packet here would make the next frame go backwards.
+          const fixed = resumed && !b.crashRecoveryTicksRemaining && !car.crashRecoveryTicksRemaining
+            && car.result === "racing" ? b : car;
+          return {
+            progress: fixed.progress, lane: lane ?? lanePosition(fixed),
+            jumpTicks: fixed.jumpTicks ?? 0, bargeTicks: fixed.bargeTicks ?? 0,
+            gapLaunchSpeed: fixed.gapLaunchSpeed ?? 0,
+          };
+        }
+        const motion = interpolateCarMotion(after.state.race!.track, a, b, offset / span);
+        // Interpolate countdowns, never ramp backwards from zero into a new jump.
+        const remaining = (start = 0, end = 0, duration: number): number => {
+          if (end <= start) return Math.max(0, start - offset);
+          const remainingAtFrame = end + span - offset;
+          return remainingAtFrame > duration ? 0 : remainingAtFrame;
+        };
+        return {
+          progress: motion.progress, lane: lane ?? motion.lane,
+          jumpTicks: remaining(a.jumpTicks, b.jumpTicks, PROVISIONAL_GROOVERIDER.jumpTicks),
+          bargeTicks: remaining(a.bargeTicks, b.bargeTicks, b.boostTicksRemaining ? 12 : PROVISIONAL_GROOVERIDER.sideBargeTicks),
+          gapLaunchSpeed: b.gapLaunchSpeed || a.gapLaunchSpeed || 0,
+        };
+      },
+    };
+  }
 }
 
 /**
@@ -177,8 +308,6 @@ export function predictLocalLane(
  * out, because a progress prediction that overshoots shows up as the Car snapping backwards
  * when authority arrives. On a Track carrying obstacles, pickups or live Hazards — which is
  * every authored Track — that means forward travel is interpolated from authority instead.
- * The 67 ms this costs is not felt: forward motion is continuous and nothing the Racer does
- * changes it. Lane is what responds to input, and `predictLocalLane` always predicts it.
  */
 function canPredictProgress(race: RaceState, car: CarState): boolean {
   return race.configuration.rules === undefined && car.result === "racing"
@@ -254,6 +383,32 @@ function isRaceEvent(value: unknown): value is RaceEvent {
       && (value.chargesRemaining as number) < PROVISIONAL_POWER_UPS.maximumBoostCharges;
     case "deslot_warning": return hasExactKeys(value, [...timed, "carId", "cornerId"])
       && isPlayerId(value.carId) && stableSourceId(value.cornerId);
+    case "slingshot_activated": return hasExactKeys(value, [...timed, "carId", "ticks"])
+      && isPlayerId(value.carId) && isPositiveSafeInteger(value.ticks)
+      && (value.ticks as number) <= PROVISIONAL_DYNAMICS.slingshotMaxTicks;
+    case "apex_exit": return hasExactKeys(value, [...timed, "carId", "cornerId", "streak", "bonusBoost"])
+      && isPlayerId(value.carId) && stableSourceId(value.cornerId)
+      && isPositiveSafeInteger(value.streak) && (value.streak as number) <= PROVISIONAL_DYNAMICS.maxFlowStreak
+      && typeof value.bonusBoost === "boolean";
+    case "launch_boost": return hasExactKeys(value, [...timed, "carId", "quality"])
+      && isPlayerId(value.carId) && (value.quality === "good" || value.quality === "perfect");
+    case "shield_deflect": return hasExactKeys(value, [...timed, "carId", "sourceId"])
+      && isPlayerId(value.carId) && stableSourceId(value.sourceId);
+    case "jump_activated": return hasExactKeys(value, [...timed, "carId"]) && isPlayerId(value.carId);
+    case "side_barge": return hasExactKeys(value, [...timed, "carId", "targetCarId", "direction"])
+      && isPlayerId(value.carId) && isPlayerId(value.targetCarId) && value.carId !== value.targetCarId
+      && (value.direction === -1 || value.direction === 1);
+    case "lane_locked": return hasExactKeys(value, [...timed, "carId", "targetCarId", "ticks"])
+      && isPlayerId(value.carId) && isPlayerId(value.targetCarId) && value.carId !== value.targetCarId
+      && isPositiveSafeInteger(value.ticks) && (value.ticks as number) <= PROVISIONAL_GROOVERIDER.railZapLockTicks;
+    case "strip_boost": return hasExactKeys(value, [...timed, "carId", "stripId"])
+      && isPlayerId(value.carId) && stableSourceId(value.stripId);
+    case "zap_fired": return hasExactKeys(value, [...timed, "carId", "targetCarId"])
+      && isPlayerId(value.carId) && isPlayerId(value.targetCarId) && value.carId !== value.targetCarId;
+    case "zap_dodged": return hasExactKeys(value, [...timed, "carId"]) && isPlayerId(value.carId);
+    case "stunt_bonus": return hasExactKeys(value, [...timed, "carId", "stuntId", "kind"])
+      && isPlayerId(value.carId) && stableSourceId(value.stuntId)
+      && (value.kind === "loop" || value.kind === "corkscrew" || value.kind === "gap");
     default: return false;
   }
 }
@@ -267,7 +422,9 @@ function isValidMilestone6State(state: Record<string, unknown>, localPlayerId: s
     "roomCode", "phase", "stateVersion", "raceId", "countdownTicksRemaining",
     "configuration", "soloConfiguration", "configuredBots", "players", "race", "lastProcessedInputSequence",
     "localConnectionGeneration", "localRole", "canControlRace", "canStartRace", "canRematch",
+    ...(state.paused === undefined ? [] : ["paused"]),
   ]) || !isRoomCode(state.roomCode)
+    || (state.paused !== undefined && typeof state.paused !== "boolean")
     || !["open", "countdown", "racing", "results"].includes(String(state.phase))
     || !isPositiveSafeInteger(state.stateVersion)
     || !(state.raceId === null || isRaceId(state.raceId))
@@ -322,7 +479,7 @@ function isValidMilestone6State(state: Record<string, unknown>, localPlayerId: s
   if (![...carIds].every((id) => racerSeatIds.has(id) || botIds.has(id))
     || (phase !== "open" && [...botIds].some((id) => !carIds.has(id)))
     || !players.every((player) => isValidPlayerState(player, phase as string, carIds))) return false;
-  const localCanControl = phase === "racing" && local.role === "racer"
+  const localCanControl = state.paused !== true && phase === "racing" && local.role === "racer"
     && local.controller === "human" && local.reclaimPending === false;
   return state.canControlRace === localCanControl
     && state.canStartRace === (phase === "open" && local.role === "racer" && local.isHost === true)
@@ -404,7 +561,9 @@ function isValidRace(value: unknown, roomConfiguration: Record<string, unknown>)
   if (!value.cars.every((car) => {
     if (!isValidCar(car, trackLength, checkpointCount, laps) || carIds.has(car.id as string)) return false;
     if ((value.configuration as Record<string, unknown>).rules !== undefined && (
-      ["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown"].some((key) => car[key] === undefined)
+      ["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
+        "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak",
+        "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge", "zapIncomingTicks"].some((key) => car[key] === undefined)
       || (car.boostCharges as number) > 2 || (car.boostCharges as number) + (car.shieldCharges as number) + (car.mineCharges as number) > 3
       || (car.lastPickupTick as number) > (value.tick as number)
     )) return false;
@@ -452,14 +611,17 @@ function isValidRace(value: unknown, roomConfiguration: Record<string, unknown>)
   for (const location of (value.track.hazardPlacementLocations ?? []) as Record<string, unknown>[]) {
     locations.set(location.id as string, location);
   }
+  const modernRules = (value.configuration as Record<string, unknown>).rules !== undefined;
   const hazardIds = new Set<string>();
   return value.hazards.every((hazard) => {
     if (!isObject(hazard) || !hasExactKeys(hazard, ["id", "locationId", "progress", "lane", "phase", "ticksRemaining"])) return false;
     const location = locations.get(hazard.locationId as string);
+    const isDynamicMine = modernRules && hazard.locationId === "drop-mine"
+      && isFiniteRange(hazard.progress, 0, trackLength) && isLane(hazard.lane);
+    const validPlacement = isDynamicMine
+      || (location !== undefined && hazard.progress === location.progress && isLane(hazard.lane) && (location.allowedLanes as unknown[]).includes(hazard.lane));
     return typeof hazard.id === "string" && hazard.id.length > 0 && !hazardIds.has(hazard.id)
-      && typeof hazard.locationId === "string" && location !== undefined
-      && hazard.progress === location.progress
-      && isLane(hazard.lane) && (location.allowedLanes as unknown[]).includes(hazard.lane)
+      && typeof hazard.locationId === "string" && validPlacement
       && (hazard.phase === "warning" || hazard.phase === "active")
       && Number.isSafeInteger(hazard.ticksRemaining) && (hazard.ticksRemaining as number) > 0
       && (hazard.ticksRemaining as number) <= (hazard.phase === "warning"
@@ -564,14 +726,30 @@ function isValidCar(
     "crashRecoveryTicksRemaining", "ghost", "ghostMinimumTicksRemaining",
     "shieldTicksRemaining", "boostTicksRemaining", "boostCharges", "deslotPressure", "drafting",
     "respawnProgress",
-    ...["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown"].filter((key) => value[key] !== undefined),
+    ...["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
+      "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak",
+      "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge", "zapIncomingTicks",
+      "zapAttackerId", "gapAirTicks", "gapLaunchSpeed"].filter((key) => value[key] !== undefined),
   ])) return false;
   if (["shieldCharges", "mineCharges"].some((key) => value[key] !== undefined && (!isNonNegativeSafeInteger(value[key]) || (value[key] as number) > 1))
     || value.travelled !== undefined && !isNonNegativeFinite(value.travelled)
     || value.lastPickupTravel !== undefined && (typeof value.lastPickupTravel !== "number" || !Number.isFinite(value.lastPickupTravel) || value.lastPickupTravel < -trackLength || value.lastPickupTravel > (value.travelled as number))
     || value.lastPickupTick !== undefined && (!Number.isSafeInteger(value.lastPickupTick) || (value.lastPickupTick as number) < -300)
     || value.bargeTicks !== undefined && (!isNonNegativeSafeInteger(value.bargeTicks) || (value.bargeTicks as number) > 12)
-    || value.bargeCooldown !== undefined && (!isNonNegativeSafeInteger(value.bargeCooldown) || (value.bargeCooldown as number) > 90)) return false;
+    || value.bargeCooldown !== undefined && (!isNonNegativeSafeInteger(value.bargeCooldown) || (value.bargeCooldown as number) > 90)
+    || value.draftCharge !== undefined && !isFiniteRange(value.draftCharge, 0, 1, true)
+    || value.slingshotTicks !== undefined && (!isNonNegativeSafeInteger(value.slingshotTicks) || (value.slingshotTicks as number) > PROVISIONAL_DYNAMICS.slingshotMaxTicks)
+    || value.apexCharge !== undefined && !isFiniteRange(value.apexCharge, 0, 1, true)
+    || value.apexTicks !== undefined && (!isNonNegativeSafeInteger(value.apexTicks) || (value.apexTicks as number) > PROVISIONAL_DYNAMICS.apexMaxTicks)
+    || value.flowStreak !== undefined && (!isNonNegativeSafeInteger(value.flowStreak) || (value.flowStreak as number) > PROVISIONAL_DYNAMICS.maxFlowStreak)
+    || value.jumpTicks !== undefined && (!isNonNegativeSafeInteger(value.jumpTicks) || (value.jumpTicks as number) > PROVISIONAL_GROOVERIDER.jumpTicks)
+    || value.jumpCooldown !== undefined && (!isNonNegativeSafeInteger(value.jumpCooldown) || (value.jumpCooldown as number) > PROVISIONAL_GROOVERIDER.jumpCooldownTicks)
+    || value.laneLockTicks !== undefined && (!isNonNegativeSafeInteger(value.laneLockTicks) || (value.laneLockTicks as number) > PROVISIONAL_GROOVERIDER.railZapLockTicks)
+    || value.voltCharge !== undefined && !isFiniteRange(value.voltCharge, 0, PROVISIONAL_GROOVERIDER.voltMax, true)
+    || value.zapIncomingTicks !== undefined && (!isNonNegativeSafeInteger(value.zapIncomingTicks) || (value.zapIncomingTicks as number) > PROVISIONAL_GROOVERIDER.railZapTravelTicks)
+    || value.zapAttackerId !== undefined && !(value.zapAttackerId === null || isPlayerId(value.zapAttackerId))
+    || value.gapAirTicks !== undefined && !isNonNegativeSafeInteger(value.gapAirTicks)
+    || value.gapLaunchSpeed !== undefined && !isNonNegativeFinite(value.gapLaunchSpeed)) return false;
   const transition = value.laneTransition;
   const contact = value.ordinaryContact;
   const validTransition = transition === null || (

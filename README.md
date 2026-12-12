@@ -7,13 +7,13 @@
 **Small cars. Big race.**
 
 A browser racer with the spirit of a living-room console classic.<br>
-Four lanes, a dining-room circuit, and one more lap before you call it a night.
+Four lanes, seven household circuits and twenty cars to race and unlock.
 
 [The game](#a-room-becomes-a-racetrack) · [Get started](#take-the-grid) · [Controls](#at-your-fingertips) · [Under the hood](#under-the-hood)
 
-![The Slots Racing garage, with Club 07 on the starting grid and four cars to choose from](docs/screenshots/garage.jpg)
+![Club 07 on the garage turntable with the Dining Loop GP selected](docs/screenshots/garage.jpg)
 
-<sub>DINING TABLE RUN · ORIGINAL CARS & CIRCUIT · BUILT WITH TYPESCRIPT & THREE.JS</sub>
+<sub>DINING LOOP GP · ORIGINAL CARS & CIRCUITS · BUILT WITH TYPESCRIPT & THREE.JS</sub>
 
 </div>
 
@@ -23,19 +23,16 @@ Sunlight across the floorboards. A bridge beneath the dining table. A row of tin
 
 **Slots Racing** turns an ordinary room into a miniature grand prix. Pick a car, find your lane, and decide how much speed you can carry into the next corner. The presentation takes its cues from the PS2 era: readable silhouettes, warm interiors, bold menus, and an arcade HUD that keeps the race in view.
 
-![A live race on Dining Table Run, with the circuit map, standings and driving HUD](docs/screenshots/racing.jpg)
+![A live race on Dining Loop GP, with the circuit map, standings and driving HUD](docs/screenshots/racing.jpg)
 
 ### Pick your kind of race
 
-- **Quick race:** go straight from the garage to the grid, with one to three bots and three difficulty levels.
-- **Private multiplayer:** create a room, share its code, and race with up to four drivers. Spectators can watch the action.
-- **Club, Party, or Time Trial:** race with equal item odds, recovery-focused item draws, or clean laps against a personal-best ghost.
-- **Dining Cup:** take on three rounds, or choose a one-, three-, or five-lap race.
-- **3V, 6V, or 9V:** ease into the circuit or turn up the pace. Automatic throttle and corner braking are optional.
+- **Arcade** lets you pick a track, one to three rivals, their difficulty and a one-, three- or five-lap race. Choose Club for equal item odds or Party for more help catching up.
+- **Cup** starts at 3V. Win championships to unlock the 6V and 9V tiers and special editions.
+- **Time trial** gives you a clear track to chase medal times and a ghost of your personal best.
+- **Versus** lets you create a private room, share its code and race with up to four drivers. Spectators can watch.
 
-Boosts, shields, mines, and deliberate barge attacks give you reasons to watch the other lanes. Sector times, race gaps, and locally saved bests give you reasons to return.
-
-### Four cars. Four ways through a corner.
+### Meet four of the twenty cars
 
 | Club 07 | Hammer 22 | Vector 64 | Prism 91 |
 | :---: | :---: | :---: | :---: |
@@ -64,23 +61,33 @@ Start the client in another:
 bun run dev
 ```
 
-Open **[localhost:5173](http://localhost:5173)** and select **Play Single Player**. The development client forwards `/ws` to the race server on port `3000`.
+Open **[localhost:5173](http://localhost:5173)** and select **Start race**. The development client forwards `/ws` to the race server on port `3000`.
 
 For a production build, run `bun run build`, then `bun run server` and open **[localhost:3000](http://localhost:3000)**. The server serves `dist/` and the WebSocket endpoint together. Both solo and multiplayer races use the server; static hosting alone does not run the game.
 
 ## At your fingertips
 
+Manual throttle is the default. Hold the gas when the countdown reaches **1**. Lift before tight turns and brake if the warning turns red. Stay on the gas through loops and across gaps. Choose **Assist** in the garage for automatic throttle and braking.
+
+Draft behind another car, then switch lanes when the slingshot meter fills. Tap toward a rival running alongside you to barge. On touchscreens, hold Gas with one thumb and use the arrows with the other.
+
 | Action | Keyboard | Gamepad |
 | :--- | :--- | :--- |
-| Throttle · when assist is off | `W` / `↑` | Right trigger |
+| Throttle | `W` / `↑` | Right trigger |
 | Brake | `S` / `↓` | Left trigger |
-| Change lane | `A` / `D` or `←` / `→` | D-pad left / right |
-| Boost | `Space` | A |
+| Switch one lane | `A` / `D` or `←` / `→` | Left stick, D-pad or bumpers |
+| Use the highlighted item | `Space` | A |
+| Jump | `Shift` / `J` | B |
 | Shield | `Q` | X |
-| Place a mine | `E` | B |
-| Barge · during boost | `F` | Y |
-| Cycle chase, bonnet, and wide cameras | `C` | — |
-| Close Settings or Credits | `Esc` | — |
+| Rail Zap | `X` | Y |
+| Boost / Mine / Barge | `B` / `E` / `F` | — |
+| Cycle Arcade, Bumper, Bonnet and Wide views | `C` | — |
+| Cycle lighting | `L` | — |
+| Race menu or resume | `Esc` | Start |
+
+In the garage, use D-pad up/down to change modes and left/right to pick a car. The bumpers change tracks. Press X to toggle assist and A to start. Press Y for Race Options, then use up/down to select a setting and left/right to change it. Press B to return. In race menus, move with the D-pad, press A to select and B to go back.
+
+Solo races pause when the window loses focus. Multiplayer races stay live.
 
 Sound starts after an interaction. Settings include volume and mute controls; reduced-motion preferences are respected.
 

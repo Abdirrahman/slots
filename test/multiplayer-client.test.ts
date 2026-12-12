@@ -4,11 +4,12 @@ import {
   interpolateSnapshotCar,
   parseServerMessage,
   predictLocalCarPose,
+  RaceMotionTimeline,
   snapshotAlpha,
   type ServerSnapshotMessage,
 } from "../src/multiplayer-client";
 import { PROTOCOL_VERSION } from "../src/protocol";
-import { advanceRace } from "../src/race";
+import { advanceRace, TICKS_PER_SECOND, type CarState } from "../src/race";
 import { createLocalRace } from "../src/presentation";
 
 interface MutableMilestone6Snapshot {
@@ -70,6 +71,139 @@ function message(stateVersion: number, race = createLocalRace()): ServerSnapshot
     },
   };
 }
+
+describe("continuous race presentation", () => {
+  const race = createLocalRace();
+  const car = race.cars[0]!;
+  const tickMs = 1_000 / TICKS_PER_SECOND;
+  const progressAt = (tick: number) => (race.track.length - 5 + tick * 0.5) % race.track.length;
+  function packet(tick: number, change: Partial<CarState> = {}): ServerSnapshotMessage {
+    const local = { ...car, progress: progressAt(tick), speed: 15, ...change };
+    const rival = { ...local, id: "rival", ghost: true, lane: 3 as const };
+    return message(tick + 1, { ...race, tick, cars: [local, rival] });
+  }
+
+  for (const fps of [30, 60, 120]) {
+    for (const interval of [1, 2]) {
+      test(`smooth ${fps} FPS from ${TICKS_PER_SECOND / interval} Hz packets despite latency jitter, timer drift and lap wrap`, () => {
+        const timeline = new RaceMotionTimeline();
+        const frameMs = 1_000 / fps;
+        const jitter = interval === 1 ? [0, 5, -4, 4, -3] : [0, 15, -11, 12, -8];
+        const serverTickMs = 33.07;
+        let latest = packet(0);
+        let previousTick = 0;
+        let next = 0;
+        let worstSpeedError = 0;
+        let worstPositionError = 0;
+        for (let frame = 0; frame <= fps * 10; frame++) {
+          const at = frame * frameMs;
+          while (next * serverTickMs + jitter[(next / interval) % jitter.length]! <= at) {
+            latest = packet(next);
+            timeline.push(latest, next * serverTickMs + jitter[(next / interval) % jitter.length]!, interval);
+            next += interval;
+          }
+          const view = timeline.sample(at);
+          if (at > 200) {
+            const rate = (view.tick - previousTick) * tickMs / frameMs;
+            worstSpeedError = Math.max(worstSpeedError, Math.abs(1 - rate));
+            for (const state of latest.state.race!.cars) {
+              const delta = Math.abs(view.motion(state).progress - progressAt(view.tick));
+              worstPositionError = Math.max(worstPositionError, Math.min(delta, race.track.length - delta));
+            }
+          }
+          previousTick = view.tick;
+        }
+        expect(worstSpeedError).toBeLessThan(0.061);
+        expect(worstPositionError).toBeLessThan(1e-8);
+        expect(Math.abs(10_000 / serverTickMs - previousTick - interval)).toBeLessThan(1);
+      });
+    }
+  }
+
+  test("a repeated tick does not restart interpolation and a stalled connection cannot run away", () => {
+    const timeline = new RaceMotionTimeline();
+    timeline.push(packet(0), 0);
+    timeline.push(packet(2), 2 * tickMs);
+    const atThree = timeline.sample(3 * tickMs);
+    timeline.push({ ...packet(2), stateVersion: 4 }, 3.25 * tickMs);
+    const later = timeline.sample(3.5 * tickMs);
+    expect(later.tick - atThree.tick).toBeCloseTo(0.5);
+    expect(timeline.sample(6_000).tick).toBe(2);
+    timeline.push(packet(180), 6_000);
+    expect(timeline.sample(6_000).tick).toBe(180);
+  });
+
+  test("input prediction starts at the key edge, survives delayed acknowledgements, and eases a blocked return", () => {
+    const timeline = new RaceMotionTimeline();
+    const start = packet(0);
+    const local = start.state.race!.cars[0]!;
+    timeline.push(start, 0);
+    timeline.sample(45);
+    const press = 58;
+    const first = timeline.sample(60, 1, press).motion(local).lane;
+    expect(first).toBeGreaterThan(local.lane);
+    expect(first - local.lane).toBeLessThan(0.001);
+    const predicted = timeline.sample(112, 1, press).motion(local).lane;
+    expect(predicted).toBeGreaterThan(first);
+    const acknowledged = packet(2, { laneTransition: { from: 1, to: 2, progress: 1 / 6, phase: "changing" } });
+    timeline.push(acknowledged, 114);
+    const afterAck = timeline.sample(116).motion(acknowledged.state.race!.cars[0]!).lane;
+    expect(afterAck).toBeGreaterThanOrEqual(predicted);
+    expect(afterAck - predicted).toBeLessThanOrEqual(0.031);
+    const reached = timeline.sample(146).motion(acknowledged.state.race!.cars[0]!).lane;
+    const blocked = packet(4, { laneTransition: { from: 1, to: 2, progress: 0.1, phase: "returning" } });
+    timeline.push(blocked, 149);
+    const returning = timeline.sample(151).motion(blocked.state.race!.cars[0]!).lane;
+    expect(returning).toBeLessThan(reached);
+    expect(reached - returning).toBeLessThan(0.04);
+    expect(timeline.sample(300).motion(blocked.state.race!.cars[0]!).lane).toBe(local.lane);
+  });
+
+  test("pausing, switching races, a crash and a ghost respawn all use the authoritative pose", () => {
+    const timeline = new RaceMotionTimeline();
+    timeline.push(packet(0), 0);
+    const crash = packet(2, { crashRecoveryTicksRemaining: 1 });
+    timeline.push(crash, 2 * tickMs);
+    expect(timeline.sample(75).motion(crash.state.race!.cars[0]!).progress).toBe(progressAt(2));
+    const ghost = packet(4, { progress: 45, ghost: true });
+    timeline.push(ghost, 4 * tickMs);
+    expect(timeline.sample(155).motion(ghost.state.race!.cars[0]!).progress).toBe(45);
+    const paused = packet(6);
+    timeline.push({ ...paused, state: { ...paused.state, paused: true } }, 200);
+    expect(timeline.sample(700, 1, 205).motion(paused.state.race!.cars[0]!).lane).toBe(car.lane);
+    expect(timeline.sample(3_000).tick).toBe(6);
+    timeline.push({ ...packet(6), stateVersion: 8 }, 3_100);
+    timeline.push(packet(8), 3_100 + 2 * tickMs);
+    expect(timeline.sample(3_200).tick).toBeGreaterThan(6);
+    expect(timeline.sample(3_200).tick).toBeLessThan(8);
+    timeline.push({ ...packet(0), raceId: "rematch" }, 3_210);
+    expect(timeline.sample(3_220).tick).toBe(0);
+  });
+
+  test("slot jumps interpolate vertically and gap flight rejects lateral prediction", () => {
+    const timeline = new RaceMotionTimeline();
+    const start = packet(0, { jumpTicks: 11 });
+    const end = packet(2, { jumpTicks: 9 });
+    timeline.push(start, 0);
+    timeline.push(end, 2 * tickMs);
+    const view = timeline.sample(3.1 * tickMs);
+    expect(view.motion(end.state.race!.cars[0]!).jumpTicks).toBeCloseTo(10.5);
+    const airborne = packet(4, { gapAirTicks: 1, gapLaunchSpeed: 18 });
+    timeline.push(airborne, 4 * tickMs);
+    expect(timeline.sample(180, 1, 141).motion(airborne.state.race!.cars[0]!).lane).toBe(car.lane);
+  });
+
+  test("the first moving ghost packet never sends the camera back to the respawn point", () => {
+    const timeline = new RaceMotionTimeline();
+    timeline.push(packet(0, { crashRecoveryTicksRemaining: 2 }), 0);
+    timeline.push(packet(2, { progress: 45, ghost: true }), 2 * tickMs);
+    const moving = packet(4, { progress: 46, ghost: true });
+    timeline.push(moving, 4 * tickMs);
+    const local = moving.state.race!.cars[0]!;
+    expect(timeline.sample(4.1 * tickMs).motion(local).progress).toBe(45);
+    expect(timeline.sample(4.7 * tickMs).motion(local).progress).toBeCloseTo(45.05);
+  });
+});
 
 describe("authoritative snapshot presentation", () => {
   test("strictly parses private identity and rejects malformed reconnect credentials", () => {

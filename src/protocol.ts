@@ -9,11 +9,12 @@ import {
   MIN_ROOM_CODE_LENGTH,
   type BotDifficulty,
 } from "./multiplayer-config";
+import { isPlayableTrackId, type PlayableTrackId } from "./authored-track";
 import type { IdentifiedRaceEvent } from "./feedback";
 import type { RaceConfiguration, LaneChangeDirection } from "./race";
 import { isRacingCarAssetId } from "./racing-assets";
 
-export const PROTOCOL_VERSION = 10 as const;
+export const PROTOCOL_VERSION = 12 as const;
 
 interface CommandBase {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -25,6 +26,7 @@ export interface CreateRoomCommand extends CommandBase {
   readonly name: string;
   readonly configuration?: RaceConfiguration;
   readonly carAssetId?: string;
+  readonly trackId?: PlayableTrackId;
 }
 
 export interface CreateSoloRaceCommand extends CommandBase {
@@ -32,6 +34,7 @@ export interface CreateSoloRaceCommand extends CommandBase {
   readonly name: string;
   readonly configuration?: RaceConfiguration;
   readonly carAssetId?: string;
+  readonly trackId?: PlayableTrackId;
   readonly botCount: number;
   readonly botDifficulty: BotDifficulty;
 }
@@ -64,12 +67,19 @@ export interface InputCommand extends CommandBase {
   readonly useShield?: true;
   readonly useMine?: true;
   readonly barge?: true;
+  readonly jump?: true;
+  readonly zap?: true;
 }
 
 export interface RematchCommand extends CommandBase {
   readonly configuration?: RaceConfiguration;
   readonly type: "rematch";
   readonly raceId: string;
+}
+
+export interface SetPausedCommand extends CommandBase {
+  readonly type: "set_paused";
+  readonly paused: boolean;
 }
 
 export type ClientCommand =
@@ -79,7 +89,8 @@ export type ClientCommand =
   | ReconnectCommand
   | StartRaceCommand
   | InputCommand
-  | RematchCommand;
+  | RematchCommand
+  | SetPausedCommand;
 
 export interface ServerSnapshotMessage<State = unknown> {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -151,12 +162,12 @@ export function parseClientCommand(data: string | Uint8Array): ClientCommand {
 
   switch (value.type) {
     case "create_room":
-      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", ...configurationKeys(value), ...carSelectionKeys(value)]);
+      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", ...configurationKeys(value), ...carSelectionKeys(value), ...trackSelectionKeys(value)]);
       requireGuestName(value.name);
       if (isObject(value.configuration) && value.configuration.rules === "trial") fail("Time Trial must be created as a solo race");
       return value as unknown as CreateRoomCommand;
     case "create_solo_race":
-      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", "botCount", "botDifficulty", ...configurationKeys(value), ...carSelectionKeys(value)]);
+      requireExactKeys(value, ["protocolVersion", "type", "seq", "name", "botCount", "botDifficulty", ...configurationKeys(value), ...carSelectionKeys(value), ...trackSelectionKeys(value)]);
       requireGuestName(value.name);
       if (!Number.isInteger(value.botCount) || (value.botCount as number) < (isObject(value.configuration) && value.configuration.rules === "trial" ? 0 : 1) || (value.botCount as number) > MAX_CONFIGURED_BOTS) {
         fail(`Bot count must be an integer from 1 to ${MAX_CONFIGURED_BOTS}`);
@@ -182,7 +193,7 @@ export function parseClientCommand(data: string | Uint8Array): ClientCommand {
         "protocolVersion", "type", "seq", "raceId",
         ...(value.laneChange === undefined ? [] : ["laneChange"]),
         ...(value.useBoost === undefined ? [] : ["useBoost"]),
-        ...["throttle", "brake", "useShield", "useMine", "barge"].filter((key) => value[key] !== undefined),
+        ...["throttle", "brake", "useShield", "useMine", "barge", "jump", "zap"].filter((key) => value[key] !== undefined),
       ]);
       requireRaceId(value.raceId);
       if (value.laneChange !== undefined && value.laneChange !== -1 && value.laneChange !== 1) {
@@ -193,12 +204,16 @@ export function parseClientCommand(data: string | Uint8Array): ClientCommand {
       if (value.useBoost !== undefined && value.useBoost !== true) fail("Boost intent must be true when present");
       if (value.throttle !== undefined && (typeof value.throttle !== "number" || !Number.isFinite(value.throttle) || value.throttle < 0 || value.throttle > 1)) fail("Throttle must be between zero and one");
       if (value.brake !== undefined && typeof value.brake !== "boolean") fail("Brake must be a boolean");
-      for (const key of ["useShield", "useMine", "barge"]) if (value[key] !== undefined && value[key] !== true) fail("Item intent must be true");
+      for (const key of ["useShield", "useMine", "barge", "jump", "zap"]) if (value[key] !== undefined && value[key] !== true) fail("Item intent must be true");
       return value as unknown as InputCommand;
     case "rematch":
       requireExactKeys(value, ["protocolVersion", "type", "seq", "raceId", ...configurationKeys(value)]);
       requireRaceId(value.raceId);
       return value as unknown as RematchCommand;
+    case "set_paused":
+      requireExactKeys(value, ["protocolVersion", "type", "seq", "paused"]);
+      if (typeof value.paused !== "boolean") fail("Paused state must be a boolean");
+      return value as unknown as SetPausedCommand;
     default:
       throw new ProtocolError("Unknown command type");
   }
@@ -216,6 +231,12 @@ function carSelectionKeys(value: Record<string, unknown>): string[] {
   if (value.carAssetId === undefined) return [];
   if (!isRacingCarAssetId(value.carAssetId)) fail("Car selection is invalid");
   return ["carAssetId"];
+}
+
+function trackSelectionKeys(value: Record<string, unknown>): string[] {
+  if (value.trackId === undefined) return [];
+  if (!isPlayableTrackId(value.trackId)) fail("Track selection is invalid");
+  return ["trackId"];
 }
 
 function requireExactKeys(value: Record<string, unknown>, expected: readonly string[]): void {

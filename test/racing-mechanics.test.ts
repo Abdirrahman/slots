@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createRace, advanceRace, raceCarProfile, PROVISIONAL_CAR_PROFILE, SYNTHETIC_CIRCULAR_TRACK, type RaceState, type Track } from "../src/race";
+import { PROVISIONAL_DURATIONS, createRace, advanceRace, raceCarProfile, PROVISIONAL_CAR_PROFILE, SYNTHETIC_CIRCULAR_TRACK, type RaceState, type Track } from "../src/race";
 import { cyclePickups, safePickupLocation } from "../src/pickups";
 import { DINING_TRACK } from "../src/authored-track";
 import { botInput } from "../src/bot";
@@ -35,9 +35,9 @@ describe("manual racing", () => {
     const outer = advanceRace({ ...state, cars: [{ ...car, lane: 3 }] }, { racer: { throttle: 1 } }).state;
     expect(inner.cars[0]!.progress).toBeGreaterThan(outer.cars[0]!.progress);
     for (let index = 0; index < 90 && state.cars[0]!.crashRecoveryTicksRemaining === 0; index += 1) state = advanceRace(state, { racer: { throttle: 1 } }).state;
-    expect(state.cars[0]!.crashRecoveryTicksRemaining).toBe(36);
+    expect(state.cars[0]!.crashRecoveryTicksRemaining).toBe(PROVISIONAL_DURATIONS.arcadeRecoveryTicks);
     const crashedAt = state.cars[0]!.progress;
-    state = ticks(state, 36);
+    state = ticks(state, PROVISIONAL_DURATIONS.arcadeRecoveryTicks);
     expect(state.cars[0]!.progress).toBeCloseTo(crashedAt);
     expect(state.cars[0]!.ghost).toBe(true);
   });

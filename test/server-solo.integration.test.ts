@@ -134,7 +134,8 @@ describe("authoritative Solo Quick Race WebSocket flow", () => {
       expect(countdown.raceId).toBeString();
 
       server.advance(COUNTDOWN_TICKS + 2);
-      const racing = await client.snapshot(client.messages.indexOf(countdown), (snapshot) => snapshot.phase === "racing" && snapshot.race!.tick >= 1);
+      const firstTick = await client.snapshot(client.messages.indexOf(countdown), (snapshot) => snapshot.race?.tick === 1);
+      const racing = await client.snapshot(client.messages.indexOf(firstTick), (snapshot) => snapshot.race?.tick === 2);
       expect(state(racing).race!.cars.every((car) => car.speed > 0 && car.progress > 0)).toBe(true);
       expect(state(racing).race).toEqual(server.rooms.get(identity.roomCode as string)!.snapshot().race);
 

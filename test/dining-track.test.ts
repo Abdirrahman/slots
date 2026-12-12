@@ -20,7 +20,7 @@ describe("authored Dining Table Run", () => {
   test("registers the validated baked route without replacing the Workshop content", () => {
     expect(validateAuthoredTrack(rawDiningTrack)).toEqual(DINING_CONTENT);
     expect(DINING_TRACK.id).toBe("dining-table-run");
-    expect(DINING_TRACK.version).toBe("1.0.0");
+    expect(DINING_TRACK.version).toBe("1.1.0");
     expect(DINING_TRACK.lanes.map((lane) => lane.index)).toEqual([0, 1, 2, 3]);
     expect(DEFAULT_TRACK).toBe(DINING_TRACK);
     expect(resolveAuthoredTrack(DINING_TRACK)).toBe(DINING_CONTENT);

@@ -90,7 +90,7 @@ function shakerCabinetTex(baseHex: string, repeatX = 2, repeatY = 1): THREE.Canv
 function createEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRenderer, intensity = 0.72): void {
   const env = new RoomEnvironment();
   const pmrem = new THREE.PMREMGenerator(renderer);
-  scene.environment = pmrem.fromScene(env, 0.035).texture;
+  scene.environment = pmrem.fromScene(env, 0.075).texture;
   scene.environmentIntensity = intensity;
   env.dispose();
   pmrem.dispose();

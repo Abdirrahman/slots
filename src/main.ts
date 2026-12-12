@@ -1660,7 +1660,6 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
 
       updatePowerUps(stage.pickups, race.track, race.powerUpOpportunities, cinematicSeconds * 1000);
       updateHazards(stage.scene, race.track, stage.hazards, race.hazards, cinematicSeconds * 1000);
-      updateStartLights(stage.startLights, pair.current.state.phase, pair.current.state.countdownTicksRemaining);
 
       while (feedbackQueue.length > 0) {
         const feedback = feedbackQueue.shift()!;
@@ -1697,26 +1696,26 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         const inInvertedStunt = followedPose.stuntKind === "loop" || followedPose.stuntKind === "corkscrew";
         const topRatio = speed / Math.max(1, followedCar?.profile.topSpeedPerSecond ?? 18);
 
-        // Place the glow past the bonnet so it lights the rails, not the roof.
+        // Place the glow well ahead of the bonnet so it lights the rails without glazing the roof.
         const progress = followedCar ? motionFrame.motion(followedCar).progress : 0;
         const night = activeMood === "night";
-        const litPose = sampleTrackPose(race.track, progress + 2, followedPose.lanePosition);
-        stage.heroLight.position.copy(surfaceOffset(litPose, 1.65));
+        const litPose = sampleTrackPose(race.track, progress + 3.2, followedPose.lanePosition);
+        stage.heroLight.position.copy(surfaceOffset(litPose, 1.45));
         if (boosting) {
           stage.heroLight.color.setHex(0x56ebff);
-          stage.heroLight.intensity = 4.2;
+          stage.heroLight.intensity = 3.8;
         } else if (inInvertedStunt || apexSurging || (followedCar?.voltCharge ?? 0) >= PROVISIONAL_GROOVERIDER.voltMax) {
           stage.heroLight.color.setHex(0xffd24c);
-          stage.heroLight.intensity = 3.2;
+          stage.heroLight.intensity = 2.9;
         } else if ((followedCar?.laneLockTicks ?? 0) > 0 || (followedCar?.zapIncomingTicks ?? 0) > 0) {
           stage.heroLight.color.setHex(0xc882ff);
-          stage.heroLight.intensity = 3.4;
+          stage.heroLight.intensity = 3.1;
         } else if (slingshotting) {
           stage.heroLight.color.setHex(0x52f7cb);
-          stage.heroLight.intensity = 3.0;
+          stage.heroLight.intensity = 2.8;
         } else {
           stage.heroLight.color.setHex(0xffe2ab);
-          stage.heroLight.intensity = night ? 2.8 : 0.7;
+          stage.heroLight.intensity = night ? 2.1 : 0.6;
         }
 
         const wreckPos = followId !== null && (followedCar?.crashRecoveryTicksRemaining ?? 0) > 0
@@ -1738,12 +1737,24 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           cameraImpulse,
           reducedMotion: reducedMotion.matches,
         });
+        updateStartLights(stage.startLights, pair.current.state.phase, pair.current.state.countdownTicksRemaining);
 
-        // The broadside shot centres the car. Keep the marker in screen
-        // space so it cannot grow across the view or rotate under the car.
-        loopMarker.hidden = !cameraRig.isBroadside() || race.cars.length < 2 || isResults
-          || followId !== pair.current.localPlayerId || !followedCar || !!followedCar.crashRecoveryTicksRemaining
-          || followedCar.result !== "racing";
+        // Project the followed car's silhouette to screen coordinates so the high-contrast
+        // YOU marker tracks the local car cleanly above any adjacent rival during broadside loops.
+        const showMarker = cameraRig.isBroadside() && race.cars.length >= 2 && !isResults
+          && followId === pair.current.localPlayerId && !!followedCar && !followedCar.crashRecoveryTicksRemaining
+          && followedCar.result === "racing";
+        loopMarker.hidden = !showMarker;
+        if (showMarker) {
+          camera.updateMatrixWorld();
+          const projected = surfaceOffset(followedPose, 0.38).project(camera);
+          if (projected.z <= 1) {
+            const xPct = THREE.MathUtils.clamp((projected.x * 0.5 + 0.5) * 100, 6, 94);
+            const yPct = THREE.MathUtils.clamp((-projected.y * 0.5 + 0.5) * 100 - 10.5, 11, 86);
+            loopMarker.style.left = `${xPct.toFixed(2)}%`;
+            loopMarker.style.top = `${yPct.toFixed(2)}%`;
+          }
+        }
 
         // Progressive peripheral speed lines (suppressed during pause & fixed broadside loop panoramas!)
         const lineIntensity = isPaused || isResults || pair.current.state.phase !== "racing"
@@ -1775,7 +1786,10 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           ),
           (followedCar?.slingshotTicks ?? 0) > 0 || (followedCar?.apexTicks ?? 0) > 0,
         );
-      } else loopMarker.hidden = true;
+      } else {
+        loopMarker.hidden = true;
+        updateStartLights(stage.startLights, pair.current.state.phase, pair.current.state.countdownTicksRemaining);
+      }
       cameraImpulse *= Math.exp(Math.log(0.88) * frameSeconds * 60);
     } else if (document.body.dataset.phase === "garage") {
       showroom.render(cinematicSeconds, reducedMotion.matches);

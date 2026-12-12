@@ -63,6 +63,7 @@ export class RaceCameraRig {
   private overview = false;
   private broadside = false;
   private bearing: number | null = null;
+  private pitch = 0;
   private lastProgress = 0;
   private readonly raycaster = new THREE.Raycaster();
   private readonly rayDir = new THREE.Vector3();
@@ -182,15 +183,33 @@ export class RaceCameraRig {
       camera.up.set(0, 1, 0);
       for (const stunt of stuntsForTrack(track)) {
         if (stunt.kind !== "loop") continue;
-        const t = ((progress - stunt.fromProgress + 20 + track.length) % track.length) - 20;
+        const lead = reducedMotion ? 30 : 20;
+        const t = ((progress - stunt.fromProgress + lead + track.length) % track.length) - lead;
         const duration = stunt.toProgress - stunt.fromProgress;
-        const blend = smoothstep(Math.min(t, duration - t), -20, 0);
+        const blend = smoothstep(Math.min(t, duration - t), -lead, 0);
         if (!blend) continue;
         // A steady horizon for reduced motion. Move alongside the open side
         // of the loop, keeping the car in frame even during the transition.
         const entry = sampleTrackPose(track, stunt.fromProgress, 1.5);
         const side = new THREE.Vector3(Math.cos(entry.heading), 0, -Math.sin(entry.heading));
         if (side.dot(entry) > 0) side.negate();
+        if (reducedMotion) {
+          const fraction = t / duration;
+          const along = new THREE.Vector3(Math.sin(entry.heading), 0, Math.cos(entry.heading));
+          const yaw = (1.16 * smoothstep(fraction, -0.82, 0.20) + 0.80 * smoothstep(fraction, 0.26, 0.72))
+            * (1 - smoothstep(fraction, 0.80, 1.70))
+            + (1.5 - this.lane) * 0.26 * (1 - smoothstep(fraction, 0.20, 0.48));
+          const pitch = 0.22 + 0.54 * Math.cos(clamp((fraction - 0.11) / 0.87, 0, 1) * Math.PI * 2);
+          const range = lerp(3.9, 6.9, smoothstep(fraction, 0.16, 0.58) * (1 - smoothstep(fraction, 0.80, 1.68)));
+          const offset = side.clone().multiplyScalar(Math.sin(yaw)).addScaledVector(along, -Math.cos(yaw));
+          offset.multiplyScalar(Math.cos(pitch));
+          offset.y = Math.sin(pitch);
+          arm.lerp(offset.multiplyScalar(range).add(aim).sub(base), blend);
+          rise *= 1 - blend;
+          this.overview = blend > 0.4;
+          this.broadside = fraction > 0.5 && blend > 0.99 && !recovering;
+          break;
+        }
         // The returning leg crosses the broadside sightline on entry.
         // Stay close to the slot until the car clears it, then swing out.
         const open = smoothstep(t / duration, 0.29, 0.60);
@@ -205,24 +224,24 @@ export class RaceCameraRig {
     }
 
     camera.position.copy(arm).add(base);
-    // Pan the camera around the car instead of letting it drift out of frame.
+    const tilt = Math.atan(Math.tan(camera.fov * Math.PI / 360) * rise);
     if (reducedMotion) {
       const offset = camera.position.clone().sub(aim);
       const desired = Math.atan2(offset.x, offset.z);
+      const pitch = Math.atan2(offset.y, Math.hypot(offset.x, offset.z)) - tilt;
       const delta = desired - (this.bearing ?? desired);
-      const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+      const pan = Math.atan2(Math.sin(delta), Math.cos(delta));
+      const elevation = this.bearing === null ? 0 : pitch - this.pitch;
       const travel = Math.abs(progress - this.lastProgress);
       this.lastProgress = progress;
-      // Allow enough travel through a fast loop to stay clear of its
-      // underside even after dropped frames or a progress correction.
-      const cap = Math.max(dt * 2.4, Math.min(travel, track.length - travel) * 0.12);
-      this.bearing = desired + clamp(turn, -cap, cap) - turn;
-      const radius = Math.hypot(offset.x, offset.z);
-      camera.position.x = aim.x + Math.sin(this.bearing) * radius;
-      camera.position.z = aim.z + Math.cos(this.bearing) * radius;
+      const cap = Math.max(dt, Math.min(travel, track.length - travel) / 22) * 1.54;
+      const ratio = cap / Math.max(cap, Math.hypot(pan, elevation));
+      this.bearing = desired - pan * (1 - ratio);
+      this.pitch = pitch - elevation * (1 - ratio);
+      camera.position.setFromSphericalCoords(offset.length(), Math.PI / 2 - this.pitch - tilt, this.bearing).add(aim);
     } else this.bearing = null;
     camera.lookAt(aim);
-    camera.rotateX(Math.atan(Math.tan(camera.fov * Math.PI / 360) * rise));
+    camera.rotateX(tilt);
 
     if (recovering && !reducedMotion) {
       // Rotate about the wreck, never cut across it. Ease into the landing
@@ -318,6 +337,10 @@ export class RaceCameraRig {
     for (const [mesh, saved] of [...this.occluded.entries()]) {
       if (currentlyHit.has(mesh)) continue;
       const cloned = mesh.material;
+      if (cloned !== saved && cloned instanceof THREE.MeshStandardMaterial && saved instanceof THREE.MeshStandardMaterial) {
+        saved.emissive.copy(cloned.emissive);
+        saved.emissiveIntensity = cloned.emissiveIntensity;
+      }
       mesh.material = saved;
       if (cloned !== saved && cloned instanceof THREE.Material) cloned.dispose();
       this.occluded.delete(mesh);

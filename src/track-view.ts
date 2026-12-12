@@ -160,6 +160,17 @@ function ribbon(
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+  if (from === 0 && to === track.length) {
+    const normals = geometry.getAttribute("normal");
+    const first = new THREE.Vector3();
+    const last = new THREE.Vector3();
+    for (const edge of [0, 1]) {
+      const end = steps * 2 + edge;
+      first.fromBufferAttribute(normals, edge).add(last.fromBufferAttribute(normals, end)).normalize();
+      normals.setXYZ(edge, first.x, first.y, first.z);
+      normals.setXYZ(end, first.x, first.y, first.z);
+    }
+  }
   return geometry;
 }
 

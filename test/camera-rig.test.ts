@@ -96,7 +96,7 @@ describe("moving race camera", () => {
           expect(Math.hypot(projected.x, projected.y)).toBeLessThan(0.05);
         }
         expect(marked).toBe(true);
-        expect(maxTurn).toBeLessThan(4);
+        expect(maxTurn).toBeLessThan(1.6);
       }
     });
 
@@ -170,10 +170,21 @@ describe("moving race camera", () => {
         if (p === 0) startLights.forEach((light, i) => expect(light.material).toBe(originalLights[i]!));
         if (bounds.distanceToPoint(camera.position) > 2.4 && !ray.intersectObject(bar, true).length) continue;
         passedThrough = true;
-        for (const light of startLights) expect((light.material as THREE.Material).opacity).toBeLessThan(0.1);
+        for (const light of startLights) {
+          const mat = light.material as THREE.MeshStandardMaterial;
+          expect(mat.opacity).toBeLessThan(0.1);
+          // Simulate a phase color update while the gantry is faded; restored material must keep it immediately.
+          mat.emissive.setHex(0x2ce06a);
+          mat.emissiveIntensity = 1.9;
+        }
       }
       expect(passedThrough).toBe(true);
-      startLights.forEach((light, i) => expect(light.material).toBe(originalLights[i]!));
+      startLights.forEach((light, i) => {
+        expect(light.material).toBe(originalLights[i]!);
+        const mat = light.material as THREE.MeshStandardMaterial;
+        expect(mat.emissive.getHex()).toBe(0x2ce06a);
+        expect(mat.emissiveIntensity).toBeCloseTo(1.9);
+      });
     } finally {
       if (original === undefined) delete globals.document;
     }
@@ -218,5 +229,36 @@ describe("moving race camera", () => {
     expect(camera.position.distanceTo(last)).toBeLessThan(0.25);
     expect(rotation.angleTo(camera.quaternion)).toBeLessThan(0.1);
     expect(maxTurn).toBeLessThan(0.25);
+  });
+
+  test("closed track ribbons blend vertex normals seamlessly across the start/finish seam", () => {
+    const original = globalThis.document;
+    const context = new Proxy({}, { get: () => () => undefined });
+    const globals = globalThis as Record<string, unknown>;
+    globals.document ??= { createElement: () => ({ getContext: () => context }) };
+    try {
+      const a = new THREE.Vector3();
+      const b = new THREE.Vector3();
+      for (const { track } of PLAYABLE_TRACKS) {
+        const { group } = buildTrackView(track);
+        for (const child of group.children) {
+          if (!(child instanceof THREE.Mesh) || child instanceof THREE.InstancedMesh) continue;
+          const pos = child.geometry.getAttribute("position");
+          const norm = child.geometry.getAttribute("normal");
+          if (!pos || !norm || pos.count < 100) continue;
+          // Check paired closing vertices at the start/finish seam
+          for (const edge of [0, 1]) {
+            a.fromBufferAttribute(pos, edge);
+            b.fromBufferAttribute(pos, pos.count - 2 + edge);
+            if (a.distanceTo(b) > 0.02) continue;
+            a.fromBufferAttribute(norm, edge);
+            b.fromBufferAttribute(norm, pos.count - 2 + edge);
+            expect(a.angleTo(b)).toBeLessThan(0.01);
+          }
+        }
+      }
+    } finally {
+      if (original === undefined) delete globals.document;
+    }
   });
 });

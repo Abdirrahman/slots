@@ -151,14 +151,14 @@ function upgradeMaterial(material: THREE.Material, livery?: RacingCarAsset["live
     } else if (isGlass) {
       color.setHex(0x0a1a34);
     }
-    // Keep the highlights on the gloss body and use satin trim so
-    // the rear wing doesn't flare across the driver's view.
+    // Keep broad, smooth satin-gloss highlights on the painted body, crisper
+    // sheen on glass, and low-glare satin on rear wings and stripes.
     const finish = isGlass
-      ? { roughness: 0.18, metalness: 0.15, clearcoat: 0.42, clearcoatRoughness: 0.16, envMapIntensity: 0.45 }
+      ? { roughness: 0.16, metalness: 0.14, clearcoat: 0.52, clearcoatRoughness: 0.16, envMapIntensity: 0.48 }
       : isStripe
-        ? { roughness: 0.45, metalness: 0.08, clearcoat: 0.15, clearcoatRoughness: 0.38, envMapIntensity: 0.34 }
-        : { roughness: livery?.roughness ?? 0.29, metalness: livery?.metalness ?? 0.28,
-            clearcoat: 0.5, clearcoatRoughness: 0.24, envMapIntensity: 0.66 };
+        ? { roughness: 0.52, metalness: 0.06, clearcoat: 0.1, clearcoatRoughness: 0.46, envMapIntensity: 0.28 }
+        : { roughness: livery?.roughness ?? 0.37, metalness: livery?.metalness ?? 0.16,
+            clearcoat: 0.32, clearcoatRoughness: 0.38, envMapIntensity: 0.48 };
     const physical = new THREE.MeshPhysicalMaterial({
       name: cloned.name,
       color,

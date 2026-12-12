@@ -4,7 +4,7 @@ import { PLAYABLE_TRACKS } from "../src/authored-track";
 import { RaceCameraRig, type CameraRigInput } from "../src/camera-rig";
 import { sampleTrackPose } from "../src/presentation";
 import { createRace, PROVISIONAL_CAR_PROFILE, type LaneIndex, type Track } from "../src/race";
-import { DINING_LOOP_TRACK } from "../src/stunt-tracks";
+import { DINING_LOOP_TRACK, ROOF_GARDEN_TRACK } from "../src/stunt-tracks";
 import { stuntAt, stuntsForTrack } from "../src/track-stunts";
 import { buildTrackView, surfaceOffset } from "../src/track-view";
 
@@ -28,7 +28,7 @@ function racer(track: Track, lane: LaneIndex) {
     camera.updateMatrixWorld();
     return followedPose;
   };
-  return { camera, car, update };
+  return { rig, camera, car, update };
 }
 
 describe("moving race camera", () => {
@@ -76,6 +76,30 @@ describe("moving race camera", () => {
   for (const { track } of PLAYABLE_TRACKS) {
     const loop = stuntsForTrack(track).find((s) => s.kind === "loop");
     if (!loop) continue;
+    test(`${track.id} reduced-motion pan keeps the marker for the distant side view`, () => {
+      for (const { index } of track.lanes) {
+        const { rig, camera, update } = racer(track, index);
+        const start = loop.fromProgress - 24;
+        update(start, { reducedMotion: true });
+        const rotation = camera.quaternion.clone();
+        let maxTurn = 0;
+        let marked = false;
+        for (let p = start + 22 / 60; p < loop.toProgress + 24; p += 22 / 60) {
+          const pose = update(p, { reducedMotion: true });
+          maxTurn = Math.max(maxTurn, rotation.angleTo(camera.quaternion) * 60);
+          rotation.copy(camera.quaternion);
+          if (!rig.isBroadside()) continue;
+          marked = true;
+          const center = surfaceOffset(pose, 0.38);
+          expect(camera.position.distanceTo(center)).toBeGreaterThan(6);
+          const projected = center.project(camera);
+          expect(Math.hypot(projected.x, projected.y)).toBeLessThan(0.05);
+        }
+        expect(marked).toBe(true);
+        expect(maxTurn).toBeLessThan(4);
+      }
+    });
+
     test(`${track.id} chase, wide and reduced-motion sightlines clear the loop`, () => {
       const original = globalThis.document;
       const context = new Proxy({}, { get: () => () => undefined });
@@ -119,6 +143,39 @@ describe("moving race camera", () => {
       }
     });
   }
+
+  test("wide portrait camera clears every signal and restores the bridge behind it", () => {
+    const original = globalThis.document;
+    const context = new Proxy({}, { get: () => () => undefined });
+    const globals = globalThis as Record<string, unknown>;
+    globals.document ??= { createElement: () => ({ getContext: () => context }) };
+    try {
+      const { group, startLights } = buildTrackView(ROOF_GARDEN_TRACK);
+      const scene = new THREE.Scene();
+      scene.add(group);
+      scene.updateMatrixWorld();
+      const { camera, update } = racer(ROOF_GARDEN_TRACK, 1);
+      camera.aspect = 0.46;
+      const originalLights = startLights.map(light => light.material);
+      const ray = new THREE.Raycaster();
+      const bar = group.getObjectByName("signal-bridge")!;
+      let passedThrough = false;
+      for (let p = 0; p <= 23; p += 0.1) {
+        const pose = update(p, { scene, cameraMode: 3, reducedMotion: true });
+        const delta = surfaceOffset(pose, 0.38).sub(camera.position);
+        ray.far = delta.length() - 0.2;
+        ray.near = camera.near;
+        ray.set(camera.position, delta.normalize());
+        if (!ray.intersectObject(bar, true).length) continue;
+        passedThrough = true;
+        for (const light of startLights) expect((light.material as THREE.Material).opacity).toBeLessThan(0.1);
+      }
+      expect(passedThrough).toBe(true);
+      startLights.forEach((light, i) => expect(light.material).toBe(originalLights[i]!));
+    } finally {
+      if (original === undefined) delete globals.document;
+    }
+  });
 
   test("reduced motion holds a level horizon and constant lens even through a boosted loop", () => {
     const { camera, car, update } = racer(DINING_LOOP_TRACK, 0);

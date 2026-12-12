@@ -125,37 +125,39 @@ function gapMask(track: Track): (midpoint: number) => boolean {
   return (midpoint) => gaps.some((g) => midpoint > g.fromProgress + 0.8 && midpoint < g.toProgress - 0.8);
 }
 
-/** A solid, untextured side wall, barrier or underside between two edges. */
+/** A solid side wall, barrier or underside between two edges. */
 function ribbon(
   track: Track,
   left: Edge,
   right: Edge,
   options: { from?: number; to?: number } = {},
 ): THREE.BufferGeometry {
-  const closed = options.from === undefined;
   const from = options.from ?? 0;
   const to = options.to ?? track.length;
   const steps = Math.max(2, Math.round((to - from) / track.length * TRACK_VIEW.segments));
-  const count = closed ? steps : steps + 1;
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   const insideGap = gapMask(track);
 
-  for (let index = 0; index < count; index += 1) {
+  // Duplicate the closing edge so the last section ends at U=1.
+  for (let index = 0; index <= steps; index += 1) {
     const amount = index / steps;
     const progress = from + (to - from) * amount;
     const leftPoint = surfacePoint(track, progress, left.lane, left.height);
     const rightPoint = surfacePoint(track, progress, right.lane, right.height);
     positions.push(leftPoint.x, leftPoint.y, leftPoint.z, rightPoint.x, rightPoint.y, rightPoint.z);
-    if (!closed && index === count - 1) continue;
+    uvs.push(amount, 0, amount, 1);
+    if (index === steps) break;
     const nextProgress = from + (to - from) * ((index + 1) / steps);
     if (insideGap((progress + nextProgress) * 0.5)) continue;
-    const next = closed ? (index + 1) % count : index + 1;
+    const next = index + 1;
     indices.push(index * 2, index * 2 + 1, next * 2, index * 2 + 1, next * 2 + 1, next * 2);
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
@@ -384,12 +386,41 @@ function buildRunningSurface(track: Track): THREE.Mesh {
   return surface;
 }
 
+/** Recessed ribs on the reverse of each plastic track section. */
+function undersideTexture(track: Track): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#475568";
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = "#25303f";
+  ctx.fillRect(0, 0, 4, 256);
+  for (let y = 8; y < 248; y += 60) {
+    for (const x of [12, 134]) {
+      ctx.fillStyle = "#728090";
+      ctx.fillRect(x, y + 3, 110, 55);
+      ctx.fillStyle = "#1c2533";
+      ctx.fillRect(x, y, 110, 54);
+      ctx.fillStyle = "#364254";
+      ctx.fillRect(x + 4, y + 5, 104, 48);
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.repeat.x = Math.round(track.length / TRACK_VIEW.sectionProgress);
+  return texture;
+}
+
 export function buildTrackView(track: Track): TrackView {
   const group = new THREE.Group();
   group.name = "track";
   group.add(buildRunningSurface(track));
   const edge = new THREE.MeshStandardMaterial({ color: 0x546270, roughness: 0.56, metalness: 0.16, side: THREE.DoubleSide });
-  const underside = new THREE.MeshStandardMaterial({ color: 0x455363, roughness: 0.64, metalness: 0.14, side: THREE.DoubleSide });
+  const ribs = undersideTexture(track);
+  const underside = new THREE.MeshStandardMaterial({
+    map: ribs, bumpMap: ribs, bumpScale: 0.035, roughness: 0.64, metalness: 0.14, side: THREE.DoubleSide,
+  });
 
   const bottom = -TRACK_VIEW.roadThickness;
   group.add(mesh(ribbon(track, { lane: INNER_LANE, height: 0 }, { lane: INNER_LANE, height: bottom }), edge, { cast: true }));
@@ -648,6 +679,35 @@ function addPylons(group: THREE.Group, track: Track): void {
   }
 }
 
+function gantryBadge(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1024;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#051642";
+  ctx.fillRect(0, 0, 1024, 64);
+  ctx.fillStyle = "#ffc817";
+  ctx.fillRect(0, 4, 1024, 4);
+  ctx.fillRect(0, 56, 1024, 4);
+  ctx.transform(1, 0, -0.24, 1, 8, 0);
+  ctx.fillRect(303, 0, 418, 64);
+  for (const x of [239, 260, 281, 731, 752, 773]) ctx.fillRect(x, 0, 12, 64);
+  ctx.fillStyle = "#fffdf1";
+  for (const start of [20, 812]) {
+    for (let y = 0; y < 3; y++) {
+      for (let x = y % 2; x < 12; x += 2) ctx.fillRect(start + x * 16, 8 + y * 16, 16, 16);
+    }
+  }
+  ctx.fillStyle = "#051642";
+  ctx.font = "900 48px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("SLOTS RACING", 512, 49, 380);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
 function addStartLine(group: THREE.Group, track: Track): THREE.Mesh[] {
   const structure = new THREE.MeshStandardMaterial({ color: COLORS.gantry, roughness: 0.45, metalness: 0.4 });
   const gantry = new THREE.Group();
@@ -660,19 +720,34 @@ function addStartLine(group: THREE.Group, track: Track): THREE.Mesh[] {
   const span = left.distanceTo(right);
   const height = 3.8;
 
+  const trim = new THREE.MeshStandardMaterial({ color: 0xffb710, roughness: 0.38 });
+  const angle = -Math.atan2(right.z - left.z, right.x - left.x);
   for (const base of [left, right]) {
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.28, height, 0.28), structure);
     post.position.set(base.x, base.y + height / 2, base.z);
+    post.rotation.y = angle;
     post.castShadow = true;
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.72, 0.58), trim);
+    foot.position.y = 0.26 - height / 2;
+    const inset = new THREE.Mesh(new THREE.BoxGeometry(0.07, height - 0.5, 0.29), trim);
+    post.add(foot, inset);
     gantry.add(post);
   }
 
   const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 0.42, 0.34), structure);
+  beam.name = "signal-bridge";
   beam.position.copy(left.clone().add(right).multiplyScalar(0.5)).setY(left.y + height);
-  beam.rotation.y = Math.atan2(right.z - left.z, right.x - left.x) * -1;
+  beam.rotation.y = angle;
+  const badge = new THREE.Mesh(new THREE.PlaneGeometry(span, 0.41),
+    new THREE.MeshStandardMaterial({ map: gantryBadge(), roughness: 0.54 }));
+  badge.position.z = 0.172;
+  const housing = new THREE.Mesh(new THREE.BoxGeometry(2.25, 0.65, 0.31), structure);
+  housing.position.y = -0.5;
+  beam.add(badge, housing);
   beam.castShadow = true;
   gantry.add(beam);
 
+  const bezel = new THREE.MeshStandardMaterial({ color: 0x97b1c6, metalness: 0.7, roughness: 0.32 });
   const lights: THREE.Mesh[] = [];
   for (let index = 0; index < 3; index += 1) {
     const bulb = new THREE.Mesh(
@@ -680,8 +755,11 @@ function addStartLine(group: THREE.Group, track: Track): THREE.Mesh[] {
       new THREE.MeshStandardMaterial({ color: 0x3a1512, emissive: 0xff2a15, emissiveIntensity: 0.15, roughness: 0.4 }),
     );
     bulb.name = `start-light-${index}`;
-    bulb.position.copy(left.clone().lerp(right, 0.3 + index * 0.2)).setY(left.y + height - 0.32);
-    gantry.add(bulb);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.222, 0.03, 6, 24), bezel);
+    rim.position.set((index - 1) * 0.72, 0, 0.17);
+    bulb.scale.z = 0.55;
+    rim.add(bulb);
+    housing.add(rim);
     lights.push(bulb);
   }
 

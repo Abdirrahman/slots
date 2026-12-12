@@ -4,6 +4,12 @@ import type { CarState, Track } from "./race";
 import { stuntAt, stuntsForTrack } from "./track-stunts";
 import { surfaceOffset } from "./track-view";
 
+interface Occluders {
+  props: THREE.Mesh[];
+  signals: THREE.Mesh[];
+  bridge: THREE.Box3;
+}
+
 export interface CameraRigInput {
   readonly camera: THREE.PerspectiveCamera;
   readonly scene: THREE.Scene;
@@ -55,23 +61,33 @@ export class RaceCameraRig {
   private recoverySeconds = 0;
   private readonly crashAttitude = new THREE.Quaternion();
   private overview = false;
+  private broadside = false;
+  private bearing: number | null = null;
+  private lastProgress = 0;
   private readonly raycaster = new THREE.Raycaster();
   private readonly rayDir = new THREE.Vector3();
+  private readonly bridgeHit = new THREE.Vector3();
   private readonly occluded = new Map<THREE.Mesh, THREE.Material>();
-  private readonly occluderCache = new WeakMap<THREE.Scene, THREE.Mesh[]>();
+  private readonly occluderCache = new WeakMap<THREE.Scene, Occluders>();
 
   reset(): void {
     this.lane = null;
+    this.bearing = null;
     this.speed = 0;
     this.surge = 0;
     this.victoryOrbitSeconds = 0;
     this.recoverySeconds = 0;
     this.overview = false;
+    this.broadside = false;
     this.restoreOccluded();
   }
 
   isStuntCameraActive(): boolean {
     return this.overview;
+  }
+
+  isBroadside(): boolean {
+    return this.broadside;
   }
 
   updateRaceCamera(input: CameraRigInput): void {
@@ -106,6 +122,7 @@ export class RaceCameraRig {
     this.victoryOrbitSeconds = isResults && !reducedMotion ? this.victoryOrbitSeconds + dt : 0;
     camera.fov = this.victoryOrbitSeconds > 0 ? 46 : fov + widening + portrait * 8;
     this.overview = false;
+    this.broadside = false;
     if (this.victoryOrbitSeconds > 0) {
       camera.updateProjectionMatrix();
       const angle = followedPose.heading + 0.5 + this.victoryOrbitSeconds * 0.42;
@@ -136,7 +153,7 @@ export class RaceCameraRig {
     const crest = smoothstep(curvature, 0.75, 1.65);
     const up = normal(sampleTrackPose(track, progress, 1.5)).multiplyScalar(3).add(pastNormal).add(nextNormal).normalize();
     up.addScaledVector(forward, -up.dot(forward)).normalize();
-    const focus = surfaceOffset(followedPose, 0.36 + lift);
+    const focus = surfaceOffset(followedPose, 0.38 + lift);
     if (!reducedMotion && !wide && !bonnet) camera.fov += 10 * crest;
     camera.updateProjectionMatrix();
     camera.up.copy(up);
@@ -182,11 +199,28 @@ export class RaceCameraRig {
         arm.lerp(spectator, blend);
         rise *= 1 - blend;
         this.overview = blend > 0.4;
+        this.broadside = open > 0.75 && blend > 0.99 && !recovering;
         break;
       }
     }
 
     camera.position.copy(arm).add(base);
+    // Pan the camera around the car instead of letting it drift out of frame.
+    if (reducedMotion) {
+      const offset = camera.position.clone().sub(aim);
+      const desired = Math.atan2(offset.x, offset.z);
+      const delta = desired - (this.bearing ?? desired);
+      const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+      const travel = Math.abs(progress - this.lastProgress);
+      this.lastProgress = progress;
+      // Allow enough travel through a fast loop to stay clear of its
+      // underside even after dropped frames or a progress correction.
+      const cap = Math.max(dt * 2.4, Math.min(travel, track.length - travel) * 0.12);
+      this.bearing = desired + clamp(turn, -cap, cap) - turn;
+      const radius = Math.hypot(offset.x, offset.z);
+      camera.position.x = aim.x + Math.sin(this.bearing) * radius;
+      camera.position.z = aim.z + Math.cos(this.bearing) * radius;
+    } else this.bearing = null;
     camera.lookAt(aim);
     camera.rotateX(Math.atan(Math.tan(camera.fov * Math.PI / 360) * rise));
 
@@ -204,11 +238,13 @@ export class RaceCameraRig {
     this.updateOcclusion(scene, camera.position, focus);
   }
 
-  /** Only static props and gantry posts can be faded. Keep the road itself opaque. */
-  private getOccluders(scene: THREE.Scene): THREE.Mesh[] {
-    let cached = this.occluderCache.get(scene);
+  /** Only static props and the signal gantry can be faded. Keep the road itself opaque. */
+  private getOccluders(scene: THREE.Scene): Occluders {
+    const cached = this.occluderCache.get(scene);
     if (cached !== undefined) return cached;
-    cached = [];
+    const props: THREE.Mesh[] = [];
+    const signals: THREE.Mesh[] = [];
+    const bridge = new THREE.Box3();
     const roomNames = new Set([
       "dining-loop-room", "bedroom-stunt-room", "kitchen-blitz-room",
       "living-room-gp", "roof-garden-dusk", "workshop-enclosure-upgrade", "dining-enclosure-upgrade",
@@ -219,25 +255,32 @@ export class RaceCameraRig {
           if (!(obj instanceof THREE.Mesh)) return;
           if (obj.geometry instanceof THREE.PlaneGeometry) return; // Keep floors/walls opaque
           if (obj.material instanceof THREE.MeshStandardMaterial || obj.material instanceof THREE.MeshPhysicalMaterial) {
-            cached!.push(obj);
+            props.push(obj);
           }
         });
       } else if (child.name === "track") {
         const gantry = child.getObjectByName("start-gantry");
-        gantry?.traverse((obj) => {
-          if (obj instanceof THREE.Mesh && (obj.material instanceof THREE.MeshStandardMaterial || obj.material instanceof THREE.MeshPhysicalMaterial)) {
-            cached!.push(obj);
-          }
+        const bar = gantry?.getObjectByName("signal-bridge");
+        if (bar) {
+          bridge.setFromObject(bar).expandByScalar(0.18);
+          bar.traverse(obj => { if (obj instanceof THREE.Mesh) signals.push(obj); });
+        }
+        gantry?.traverse(obj => {
+          if (obj instanceof THREE.Mesh && !signals.includes(obj)) props.push(obj);
         });
       }
     }
-    this.occluderCache.set(scene, cached);
-    return cached;
+    const result = { props, signals, bridge };
+    this.occluderCache.set(scene, result);
+    return result;
   }
 
   private updateOcclusion(scene: THREE.Scene, camPos: THREE.Vector3, targetPos: THREE.Vector3): void {
-    const occluders = this.getOccluders(scene);
+    const { props, signals, bridge } = this.getOccluders(scene);
     const currentlyHit = new Set<THREE.Mesh>();
+    // The wide camera passes through the lights. Fade the entire assembly
+    // before the lens enters it, including parts behind the near plane.
+    let hideBridge = bridge.containsPoint(camPos);
     // Probe the view toward the car and the foreground around it.
     const probes = [
       targetPos,
@@ -250,23 +293,26 @@ export class RaceCameraRig {
       if (dist < 0.9) continue;
       this.rayDir.divideScalar(dist);
       this.raycaster.set(camPos, this.rayDir);
-      this.raycaster.near = 0.15;
+      this.raycaster.near = 0.05;
       this.raycaster.far = Math.max(0.4, dist - 0.9);
-      const hits = this.raycaster.intersectObjects(occluders, false);
-      for (const hit of hits) {
-        const mesh = hit.object;
-        if (!(mesh instanceof THREE.Mesh)) continue;
-        if (!(mesh.material instanceof THREE.MeshStandardMaterial || mesh.material instanceof THREE.MeshPhysicalMaterial)) continue;
-        currentlyHit.add(mesh);
-        if (!this.occluded.has(mesh)) {
-          const mat = mesh.material.clone();
-          this.occluded.set(mesh, mesh.material);
-          mat.transparent = true;
-          mat.opacity = 0.04;
-          mat.depthWrite = false;
-          mesh.material = mat;
-        }
+      for (const { object } of this.raycaster.intersectObjects(props, false)) {
+        if (object instanceof THREE.Mesh) currentlyHit.add(object);
       }
+      if (!hideBridge && signals.length && this.raycaster.ray.intersectBox(bridge, this.bridgeHit)) {
+        hideBridge = this.bridgeHit.distanceTo(camPos) < dist;
+      }
+    }
+    if (hideBridge) {
+      for (const part of signals) currentlyHit.add(part);
+    }
+    for (const mesh of currentlyHit) {
+      if (this.occluded.has(mesh) || !(mesh.material instanceof THREE.MeshStandardMaterial)) continue;
+      const mat = mesh.material.clone();
+      this.occluded.set(mesh, mesh.material);
+      mat.transparent = true;
+      mat.opacity = 0.04;
+      mat.depthWrite = false;
+      mesh.material = mat;
     }
 
     for (const [mesh, saved] of [...this.occluded.entries()]) {

@@ -448,12 +448,7 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
         expect(glsl).not.toMatch(/\bnormalize\s*\(/);
       }
     }
-    const carVisuals = readFileSync(join(srcDir, "car-visuals.ts"), "utf8");
-    const roughnessMatch = carVisuals.match(/clearcoatRoughness:\s*isGlass\s*\?\s*([0-9.]+)\s*:\s*([0-9.]+)/);
-    expect(roughnessMatch).not.toBeNull();
-    expect(Number(roughnessMatch![1])).toBeGreaterThanOrEqual(0.14);
-    expect(Number(roughnessMatch![2])).toBeGreaterThanOrEqual(0.14);
-
+    // The roster test in livery.test.ts checks actual clearcoat values.
     const mainTs = readFileSync(join(srcDir, "main.ts"), "utf8");
     expect(mainTs).toContain("sanitizePass");
     expect(mainTs).toContain("Math.max(1, canvas.clientWidth)");

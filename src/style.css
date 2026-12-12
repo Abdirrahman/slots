@@ -90,6 +90,8 @@ body[data-phase="racing"] .pause-trigger, body[data-phase="countdown"] .pause-tr
 .race-viewport, #race-canvas, .speed-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
 #race-canvas { display: block; outline: none; }
 .speed-lines { z-index: 1; pointer-events: none; }
+#loop-marker { position: absolute; top: 47.5%; left: 50%; width: 22px; transform: translate(-50%, -100%); pointer-events: none; z-index: 2; line-height: 0; filter: drop-shadow(0 1px 2px #02133999); }
+body:not([data-phase="racing"]) #loop-marker { display: none; }
 .stage-vignette { position: absolute; z-index: 2; inset: 0; pointer-events: none; background: radial-gradient(ellipse at 50% 45%, transparent 52%, #050f1c52 100%); transition: box-shadow .18s; }
 
 body[data-boost="true"] .stage-vignette { box-shadow: inset 0 0 120px #5eeaff5c; }
@@ -366,12 +368,12 @@ body[data-phase="garage"] .race-shell::after {
 .career-btn, #cup-resume-button { font-size: 21px; }
 #cup-resume-button { background: white; font-size: 16px; margin-top: 15px; }
 .career-status { color: #d3e0ff; line-height: 1.5; }
-.setup-options summary { cursor: pointer; list-style: none; text-align: center; padding: 14px 4px 0; color: white; }
+.setup-options summary { cursor: pointer; list-style: none; text-align: center; margin-top: 10px; padding: 6px 8px; color: white; }
 .setup-options summary::before { content: "+"; margin-right: 7px; color: var(--yellow); }
 .setup-options[open] summary::before { content: "−"; }
 .setup-options[open] { position: absolute; inset: 0; padding: 20px; background: #0a1946; z-index: 10; overflow: auto; box-shadow: 0 20px 60px #0006; border-top: 4px solid var(--yellow); }
 .solo-setup:has(.setup-options[open]) > :not(.setup-options) { visibility: hidden; }
-.setup-options[open] summary { padding: 0; font: italic 800 24px var(--display); }
+.setup-options[open] summary { margin: 0; padding: 0; font: italic 800 24px var(--display); }
 .setup-options .pad-help { text-align: center; color: #cbdcff; font-size: 13px; margin: 8px 0; }
 body[data-input="pad"] .setup-options:not([open]) summary::before { content: "Y"; border: 1px solid; border-radius: 50%; padding: 2px 5px; }
 .setup-options :is(button, select, input) { scroll-margin-block: 18px; }
@@ -438,9 +440,12 @@ body:is([data-phase="racing"],[data-phase="countdown"]) :is(#mood-button,#settin
 #corner-distance { font: 800 13px Barlow,sans-serif; color: #e5edff; }
 .corner-arrow { font-size: 32px; }
 .race-callout { font: 400 clamp(40px,8vw,125px)/.9 var(--title); }
+@media (min-width: 801px) {
+  body[data-phase="countdown"] .race-callout { top: 36%; font-size: min(8vw, 12vh, 125px); }
+}
 .race-callout[data-kind="stunt"] { top: 18%; font-size: clamp(22px,2.7vw,44px); color: var(--yellow); }
 .race-callout[data-kind="stunt"]::after { margin-top: 7px; font-size: 11px; }
-.launch-hud { top: auto; bottom: 8%; transform: translateX(-50%); background: #041644eb; }
+.launch-hud { top: auto; bottom: 3%; transform: translateX(-50%); background: #041644eb; }
 .launch-title { font-size: 13px; }
 .launch-readout { font-size: 11px; }
 .launch-sweet { left: 13.89%; width: 52.78%; }
@@ -482,7 +487,7 @@ body[data-input="pad"] :is(button, input, select):focus { outline: 3px solid whi
   .circuit-heading { padding-block: 9px 6px; }
   .throttle-pills, .race-tuning { padding-block: 7px; }
   .start-instructions { margin: 10px 0 14px; }
-  .setup-options summary { padding-top: 8px; }
+  .setup-options summary { margin-top: 7px; padding-block: 4px; }
 }
 @media (max-width:800px) {
   body[data-phase="garage"] .race-shell { height: auto; min-height: 100svh; display: flex; flex-direction: column; }
@@ -539,7 +544,8 @@ body[data-input="pad"] :is(button, input, select):focus { outline: 3px solid whi
   .race-callout[data-kind="stunt"] { display: none; }
   .event-message { top: 22%; bottom: auto; padding: 4px; font-size: 12px; }
   #lane-guide { bottom: 84px; }
-  .launch-hud { top: 25%; bottom: auto; }
+  body[data-phase="countdown"] .race-callout { top: 30%; }
+  .launch-hud { top: 37%; bottom: auto; }
   .slingshot-head { flex-direction: column; gap: 2px; }
   .slingshot-head strong { font-size: 11px; }
   .lane-lock-warning { white-space: normal; font-size: 10px; }
@@ -572,7 +578,9 @@ body[data-input="pad"] :is(button, input, select):focus { outline: 3px solid whi
   .track-map,.standings-hud,.race-meters,.sector-chip,.traction-data,.race-callout[data-kind="stunt"] { display: none; }
   .corner-radar { top: 10px; max-width: 40%; }
   .event-message { top: auto; bottom: 90px; }
-  .launch-hud { bottom: 70px; width: 235px; }
+  body[data-phase="countdown"] .race-callout { top: 12%; font-size: min(8vw, 11vh); }
+  body[data-phase="countdown"] .race-callout::after { display: none; }
+  .launch-hud { top: 23%; bottom: auto; width: 235px; padding: 6px 8px; }
   .driving-data { width: 125px; top: 50px; bottom: auto; right: 10px; }
   #speed-value { font-size: 32px; }
   .speed-dial { height: 72px; }

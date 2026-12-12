@@ -38,8 +38,20 @@ function transfer(asset: RacingCarAsset): THREE.CanvasTexture {
   return texture;
 }
 
+// Sample the boxed number from the door graphic, including its printed border.
+// Undo the canvas shear so numbers stay centred on the roof and tail.
+function numberPlate(geometry: THREE.BufferGeometry): void {
+  const uv = geometry.attributes.uv!;
+  for (let i = 0; i < uv.count; i++) {
+    const x = 202 + 285 * uv.getX(i);
+    const y = 213 - 168 * uv.getY(i);
+    uv.setXY(i, (x + 58 - 0.35 * y) / 768, 1 - y / 256);
+  }
+}
+
 export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
-  const ink = new THREE.MeshStandardMaterial({
+  let ink: THREE.MeshStandardMaterial | undefined;
+  const material = () => ink ??= new THREE.MeshStandardMaterial({
     map: transfer(asset), alphaTest: 0.45, roughness: 0.42, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -3,
   });
   let shell: THREE.Mesh | undefined;
@@ -56,13 +68,8 @@ export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
         // Sample just the number plate from the same ink used on its doors.
         part.visible = false;
         const plate = new THREE.PlaneGeometry(0.25, 0.15);
-        const uv = plate.attributes.uv!;
-        for (let i = 0; i < uv.count; i++) {
-          const x = uv.getX(i);
-          const y = uv.getY(i);
-          uv.setXY(i, (218 + 249 * x + 58 - 0.35 * (203 - 148 * y)) / 768, 1 - (203 - 148 * y) / 256);
-        }
-        customRoof = new THREE.Mesh(plate, ink);
+        numberPlate(plate);
+        customRoof = new THREE.Mesh(plate, material());
         customRoof.name = "roof-transfer";
         bounds.getCenter(customRoof.position);
         customRoof.position.y = bounds.max.y;
@@ -80,10 +87,16 @@ export function applyLivery(model: THREE.Group, asset: RacingCarAsset): void {
     const bounds = new THREE.Box3().setFromObject(shell);
     const height = bounds.max.y - bounds.min.y;
     const centre = bounds.min.y + height * 0.45;
+    const tail = new DecalGeometry(shell, new THREE.Vector3(0, centre, bounds.min.z),
+      new THREE.Euler(0, Math.PI, 0), new THREE.Vector3(0.205, 0.119, 0.24));
+    numberPlate(tail);
+    const rear = new THREE.Mesh(tail, material());
+    rear.name = "tail-transfer";
+    model.add(rear);
     for (const side of [-1, 1]) {
       const graphic = new THREE.Mesh(new DecalGeometry(shell,
         new THREE.Vector3(side < 0 ? bounds.min.x : bounds.max.x, centre, 0),
-        new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(0.76, height * 0.62, 0.24)), ink);
+        new THREE.Euler(0, side * Math.PI / 2, 0), new THREE.Vector3(0.76, height * 0.62, 0.24)), material());
       graphic.name = "door-transfer";
       model.add(graphic);
     }

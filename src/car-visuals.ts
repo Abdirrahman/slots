@@ -151,6 +151,14 @@ function upgradeMaterial(material: THREE.Material, livery?: RacingCarAsset["live
     } else if (isGlass) {
       color.setHex(0x0a1a34);
     }
+    // Keep the highlights on the gloss body and use satin trim so
+    // the rear wing doesn't flare across the driver's view.
+    const finish = isGlass
+      ? { roughness: 0.18, metalness: 0.15, clearcoat: 0.42, clearcoatRoughness: 0.16, envMapIntensity: 0.45 }
+      : isStripe
+        ? { roughness: 0.45, metalness: 0.08, clearcoat: 0.15, clearcoatRoughness: 0.38, envMapIntensity: 0.34 }
+        : { roughness: livery?.roughness ?? 0.29, metalness: livery?.metalness ?? 0.28,
+            clearcoat: 0.5, clearcoatRoughness: 0.24, envMapIntensity: 0.66 };
     const physical = new THREE.MeshPhysicalMaterial({
       name: cloned.name,
       color,
@@ -161,12 +169,8 @@ function upgradeMaterial(material: THREE.Material, livery?: RacingCarAsset["live
       emissive: cloned.emissive.clone(),
       emissiveMap: cloned.emissiveMap,
       emissiveIntensity: cloned.emissiveIntensity,
-      roughness: isGlass ? 0.16 : (livery?.roughness ?? 0.24),
-      metalness: isGlass ? 0.22 : (livery?.metalness ?? 0.34),
-      clearcoat: isGlass ? 0.48 : 0.6,
-      clearcoatRoughness: isGlass ? 0.17 : 0.21,
+      ...finish,
       reflectivity: 0.56,
-      envMapIntensity: isGlass ? 0.45 : 0.82,
       side: cloned.side,
     });
     cloned.dispose();
@@ -402,33 +406,6 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
   boostCore.visible = false;
   car.add(boostCore);
 
-  // High-visibility floating arcade chevron + contrast dark backing rim above the player's car during broadside loops!
-  const playerBeacon = new THREE.Group();
-  playerBeacon.name = "player-beacon-effect";
-  const beaconOutline = new THREE.Mesh(
-    new THREE.ConeGeometry(0.45, 0.68, 4),
-    new THREE.MeshBasicMaterial({ color: 0x081524, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
-  );
-  beaconOutline.rotation.x = Math.PI;
-  beaconOutline.renderOrder = 11;
-  const beaconCone = new THREE.Mesh(
-    new THREE.ConeGeometry(0.35, 0.54, 4),
-    new THREE.MeshBasicMaterial({ color: 0xffe45c, transparent: true, opacity: 0.98, depthTest: false, depthWrite: false }),
-  );
-  beaconCone.rotation.x = Math.PI;
-  beaconCone.renderOrder = 12;
-  const beaconRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.46, 0.06, 6, 18),
-    new THREE.MeshBasicMaterial({ color: 0x5eeeff, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false }),
-  );
-  beaconRing.rotation.x = Math.PI / 2;
-  beaconRing.position.y = 0.22;
-  beaconRing.renderOrder = 12;
-  playerBeacon.add(beaconOutline, beaconCone, beaconRing);
-  playerBeacon.position.set(0, 2.05, 0);
-  playerBeacon.visible = false;
-  car.add(playerBeacon);
-
   car.userData.wheels = asset.wheelObjects
     .map((name) => model.getObjectByName(name))
     .filter((wheel): wheel is THREE.Object3D => wheel !== undefined);
@@ -452,7 +429,6 @@ export interface CarVisualUpdate {
   readonly wrecking?: boolean;
   readonly chasmLift?: number;
   readonly chasmFrac?: number;
-  readonly showPlayerBeacon?: boolean;
 }
 
 /** Updates dynamic lights, clearcoat/transparency, jump arc, fishtail drift, plasma plumes, shield, and suspension physics. */
@@ -605,16 +581,6 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
     boostOuter.material.color.setHex(flameColor);
     boostOuter.scale.set(baseScale, baseScale * pulse, baseScale);
     boostCore.scale.set(baseScale * 0.85, baseScale * pulse * 0.95, baseScale * 0.85);
-  }
-
-  // Broadside loop player identification chevron so your car pops immediately from 17u away!
-  const playerBeacon = car.getObjectByName("player-beacon-effect");
-  if (playerBeacon !== undefined) {
-    playerBeacon.visible = opts.showPlayerBeacon === true && !closeHidden;
-    if (playerBeacon.visible) {
-      playerBeacon.position.y = 2.0 + jumpHeight + (opts.reducedMotion ? 0 : Math.sin(opts.elapsedSeconds * 8) * 0.16);
-      playerBeacon.rotation.y = opts.elapsedSeconds * 3.2;
-    }
   }
 
   // Ghost transparency (wrecked tumbling cars stay 100% solid die-cast metal & plastic!)

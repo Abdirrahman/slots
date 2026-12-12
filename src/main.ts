@@ -208,6 +208,7 @@ const startInstructions = requiredElement("start-instructions", HTMLElement);
 const drivingInstructions = requiredElement("driving-instructions", HTMLElement);
 const raceOptions = document.querySelector<HTMLDetailsElement>(".setup-options")!;
 const restartButton = requiredElement("restart-button", HTMLButtonElement);
+const loopMarker = requiredElement("loop-marker", HTMLElement);
 const laneGuide = requiredElement("lane-guide", HTMLElement);
 const itemAction = requiredElement("item-action", HTMLElement);
 const garageButton = requiredElement("garage-button", HTMLButtonElement);
@@ -511,7 +512,6 @@ const raceTuning = setupPanel.querySelector<HTMLElement>(".race-tuning")!;
 const optionsSummary = raceOptions.querySelector("summary")!;
 // Move the actual controls so mouse, keyboard and pad edit the same values.
 raceOptions.ontoggle = () => {
-  setupPanel.querySelector<HTMLElement>(".race-picker")!.inert = raceOptions.open;
   if (raceOptions.open) {
     raceOptions.querySelector(".setup-drawer")!.before(raceTuning);
     raceOptions.scrollTop = 0;
@@ -522,7 +522,7 @@ raceOptions.ontoggle = () => {
 };
 applyOptions.onclick = () => {
   raceOptions.open = false;
-  optionsSummary.focus({ preventScroll: true });
+  (menuMode === "versus" ? createButton : soloButton).focus({ preventScroll: true });
 };
 presetControl.addEventListener("change", () => {
   if (presetControl.value === "trial") selectMode("trial", true);
@@ -1289,18 +1289,21 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     if (event.code === "KeyL" && openPanel === "closed" && !event.repeat && !isEditingControl(event.target instanceof HTMLElement ? event.target : null)) {
       cycleMood(); return;
     }
-    if (isEditingControl(event.target instanceof HTMLElement ? event.target : null) || openPanel !== "closed"
-      || event.target === optionsSummary || raceOptions.open) return;
-    if (event.code === "Enter" && !event.repeat && document.body.dataset.phase === "garage" && !soloButton.hidden && !raceOptions.open) {
-      soloButton.click();
-      return;
-    }
-    if (!drivingKeys.includes(event.code)) return;
+    if (openPanel !== "closed" || raceOptions.open) return;
+    const editing = isEditingControl(event.target instanceof HTMLElement ? event.target : null);
     if (document.body.dataset.phase === "garage") {
-      if (!event.repeat && event.code === "ArrowLeft") moveCar(-1);
-      if (!event.repeat && event.code === "ArrowRight") moveCar(1);
+      // Restore car selection after closing options. Leave Enter to the
+      // focused summary or button and preserve native field editing.
+      if (editing && event.target !== soloButton && event.target !== createButton) return;
+      if (event.code === "ArrowLeft" || event.code === "ArrowRight") {
+        event.preventDefault();
+        if (!event.repeat) moveCar(event.code === "ArrowLeft" ? -1 : 1);
+      } else if (event.code === "Enter" && !editing && event.target !== optionsSummary && !event.repeat && !soloButton.hidden) {
+        soloButton.click();
+      }
       return;
     }
+    if (editing || !drivingKeys.includes(event.code)) return;
     event.preventDefault();
     if (pedalCodes.has(event.code)) keyboardPedals.add(event.code);
     if (!event.repeat) driveKey(event.code, true);
@@ -1358,17 +1361,26 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
       .filter(element => element !== nameInput && !element.hidden && element.getClientRects().length);
     if (!options.length) return true;
     const index = options.findIndex(option => option === document.activeElement);
-    const current = options[Math.max(0, index)]!;
+    if (index < 0) {
+      options[0]!.focus();
+      return true;
+    }
+    const current = options[index]!;
     if (horizontal && current === volumeControl) {
       volumeControl.stepUp(horizontal);
       volumeControl.dispatchEvent(new Event("input"));
     } else if ((horizontal || pressed(0)) && current instanceof HTMLSelectElement) {
-      current.selectedIndex = (current.selectedIndex + (horizontal || 1) + current.length) % current.length;
-      current.dispatchEvent(new Event("change"));
+      const next = horizontal
+        ? Math.max(0, Math.min(current.length - 1, current.selectedIndex + horizontal))
+        : (current.selectedIndex + 1) % current.length;
+      if (next !== current.selectedIndex) {
+        current.selectedIndex = next;
+        current.dispatchEvent(new Event("change"));
+      }
     } else if (horizontal && current instanceof HTMLInputElement && current.type === "checkbox") {
       current.click();
     } else if (step || horizontal) {
-      const target = options[(Math.max(0, index) + (step || horizontal) + options.length) % options.length]!;
+      const target = options[(index + (step || horizontal) + options.length) % options.length]!;
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: "nearest" });
     } else current.click();
@@ -1598,7 +1610,6 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           wrecking,
           chasmLift,
           chasmFrac,
-          showPlayerBeacon: cameraRig.isStuntCameraActive() && carState.id === pair.current.localPlayerId,
         });
         stage.vfx.car(car, carState, simDt, reducedMotion.matches, braking, pose.stuntKind);
         if (!reducedMotion.matches && !wrecking && !isPaused) spinWheels(car, carState.speed, simDt);
@@ -1686,12 +1697,11 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         const inInvertedStunt = followedPose.stuntKind === "loop" || followedPose.stuntKind === "corkscrew";
         const topRatio = speed / Math.max(1, followedCar?.profile.topSpeedPerSecond ?? 18);
 
-        // At night aim the glow past the bonnet to light the slot ahead
-        // without washing out the roof number.
+        // Place the glow past the bonnet so it lights the rails, not the roof.
         const progress = followedCar ? motionFrame.motion(followedCar).progress : 0;
         const night = activeMood === "night";
-        const litPose = night ? sampleTrackPose(race.track, progress + 2, followedPose.lanePosition) : followedPose;
-        stage.heroLight.position.copy(surfaceOffset(litPose, night ? 1.65 : 1.15));
+        const litPose = sampleTrackPose(race.track, progress + 2, followedPose.lanePosition);
+        stage.heroLight.position.copy(surfaceOffset(litPose, 1.65));
         if (boosting) {
           stage.heroLight.color.setHex(0x56ebff);
           stage.heroLight.intensity = 4.2;
@@ -1706,7 +1716,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           stage.heroLight.intensity = 3.0;
         } else {
           stage.heroLight.color.setHex(0xffe2ab);
-          stage.heroLight.intensity = activeMood === "night" ? 2.8 : 0.7;
+          stage.heroLight.intensity = night ? 2.8 : 0.7;
         }
 
         const wreckPos = followId !== null && (followedCar?.crashRecoveryTicksRemaining ?? 0) > 0
@@ -1728,6 +1738,12 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           cameraImpulse,
           reducedMotion: reducedMotion.matches,
         });
+
+        // The broadside shot centres the car. Keep the marker in screen
+        // space so it cannot grow across the view or rotate under the car.
+        loopMarker.hidden = !cameraRig.isBroadside() || race.cars.length < 2 || isResults
+          || followId !== pair.current.localPlayerId || !followedCar || !!followedCar.crashRecoveryTicksRemaining
+          || followedCar.result !== "racing";
 
         // Progressive peripheral speed lines (suppressed during pause & fixed broadside loop panoramas!)
         const lineIntensity = isPaused || isResults || pair.current.state.phase !== "racing"
@@ -1759,7 +1775,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           ),
           (followedCar?.slingshotTicks ?? 0) > 0 || (followedCar?.apexTicks ?? 0) > 0,
         );
-      }
+      } else loopMarker.hidden = true;
       cameraImpulse *= Math.exp(Math.log(0.88) * frameSeconds * 60);
     } else if (document.body.dataset.phase === "garage") {
       showroom.render(cinematicSeconds, reducedMotion.matches);

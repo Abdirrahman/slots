@@ -66,14 +66,16 @@ describe("Workshop Track view", () => {
     expect(widest).toBeLessThan(44);
   });
 
-  test("places the start gantry lights over the start/finish line", async () => {
+  test("places the start signals above the road ahead of the grid", async () => {
     const view = await buildView();
     const start = sampleTrackPose(WORKSHOP_TRACK, WORKSHOP_TRACK.startFinish, 1.5);
 
+    const bridge = sampleTrackPose(WORKSHOP_TRACK, WORKSHOP_TRACK.startFinish + 6, 1.5);
     expect(view.startLights).toHaveLength(3);
     for (const light of view.startLights) {
-      expect(Math.hypot(light.position.x - start.x, light.position.z - start.z)).toBeLessThan(6);
-      expect(light.position.y).toBeGreaterThan(start.y + 2);
+      const position = light.getWorldPosition(light.position.clone());
+      expect(Math.hypot(position.x - bridge.x, position.z - bridge.z)).toBeLessThan(1);
+      expect(position.y).toBeGreaterThan(start.y + 2);
     }
   });
 

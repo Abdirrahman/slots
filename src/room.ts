@@ -83,6 +83,7 @@ export interface RoomSnapshot {
   readonly canControlRace: boolean;
   readonly canStartRace: boolean;
   readonly canRematch: boolean;
+  readonly paused?: boolean;
 }
 
 export interface RoomAdvance {
@@ -166,6 +167,7 @@ export class Room {
   private participants: readonly string[] = [];
   private racingTicks = 0;
   private firstFinishTick: number | null = null;
+  private pausedValue = false;
   private emptySince: number | null = null;
   private nextJoinOrder = 0;
   private readonly track: Track;
@@ -411,9 +413,27 @@ export class Room {
     return true;
   }
 
+  /** Authoritative solo-room pause: freezes simulation, bots, countdown, and race clock cleanly! */
+  setPaused(playerId: string, paused: boolean): boolean {
+    if (this.soloConfigurationValue === null || !this.canHostAct(playerId)) return false;
+    if (this.phaseValue !== "countdown" && this.phaseValue !== "racing") return false;
+    if (this.pausedValue === paused) return true;
+    this.pausedValue = paused;
+    for (const control of this.controls.values()) {
+      control.lastInputServerTick = this.serverTick;
+    }
+    this.version += 1;
+    return true;
+  }
+
+  get paused(): boolean {
+    return this.pausedValue;
+  }
+
   rematch(playerId: string, raceId: string): boolean {
     if (!this.canHostAct(playerId) || this.phaseValue !== "results" || raceId !== this.raceIdValue) return false;
     this.phaseValue = "open";
+    this.pausedValue = false;
     this.raceIdValue = this.issueRaceId();
     this.raceValue = null;
     this.countdownRemaining = null;
@@ -428,6 +448,12 @@ export class Room {
   }
 
   advance(): RoomAdvance {
+    if (this.pausedValue && (this.phaseValue === "countdown" || this.phaseValue === "racing")) {
+      for (const control of this.controls.values()) {
+        control.lastInputServerTick = this.serverTick;
+      }
+      return { snapshotDue: false, events: [] };
+    }
     this.serverTick += 1;
     this.pruneExpiredReservations();
     this.applyControllerBoundaries();
@@ -557,9 +583,10 @@ export class Room {
       lastProcessedInputSequence: control?.lastSequence ?? null,
       localConnectionGeneration: local?.connectionGeneration ?? null,
       localRole: local?.role ?? null,
-      canControlRace: control?.controller === "human" && !control.reclaimPending && this.phaseValue === "racing",
+      canControlRace: !this.pausedValue && control?.controller === "human" && !control.reclaimPending && this.phaseValue === "racing",
       canStartRace: local !== undefined && this.canHostAct(local.id) && this.phaseValue === "open",
       canRematch: local !== undefined && this.canHostAct(local.id) && this.phaseValue === "results",
+      ...(this.pausedValue ? { paused: true } : {}),
     };
   }
 

@@ -2,10 +2,43 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { DINING_TRACK, WORKSHOP_TRACK, isPlayableTrackId, trackById } from "../src/authored-track";
+import { DINING_TRACK, PLAYABLE_TRACKS, WORKSHOP_TRACK, isPlayableTrackId, trackById } from "../src/authored-track";
 import { BOT_DIFFICULTY_PROFILES, botInput } from "../src/bot";
+import {
+  CHAMPIONSHIP_TIERS,
+  DEFAULT_CAREER,
+  carUnlockRequirement,
+  clearActiveChampionship,
+  isCarUnlocked,
+  isChampionshipFinished,
+  isTierUnlocked,
+  medalForTime,
+  prepareResumedChampionship,
+  readActiveChampionship,
+  readCareer,
+  recordCupRoundResult,
+  recordTierVictory,
+  recordTimeTrialMedal,
+  saveActiveChampionship,
+  startChampionship,
+  timeTrialPars,
+  undoCupCurrentRound,
+} from "../src/championship";
+import { CrashWreckManager } from "../src/crash-physics";
+import { formatArcadeEventToast, selectPriorityBanner } from "../src/hud";
 import { parseServerMessage, type ServerMessage } from "../src/multiplayer-client";
+import { sampleTrackPose } from "../src/presentation";
 import { PROTOCOL_VERSION, parseClientCommand } from "../src/protocol";
+import { RACING_CAR_ASSETS } from "../src/racing-assets";
+import {
+  BEDROOM_STUNT_TRACK,
+  DINING_LOOP_TRACK,
+  KITCHEN_BLITZ_TRACK,
+  LIVING_ROOM_TRACK,
+  ROOF_GARDEN_TRACK,
+  TRACK_SURFACES,
+} from "../src/stunt-tracks";
+import { stuntAt } from "../src/track-stunts";
 import {
   PROVISIONAL_DURATIONS,
   PROVISIONAL_DYNAMICS,
@@ -325,24 +358,40 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     }
     expect(state.cars.find((c) => c.id === "zapper")!.voltCharge).toBe(PROVISIONAL_GROOVERIDER.voltMax);
 
-    // Fire Rail Zap -> locks target's lane servo for 90 ticks
-    const zapped = advanceRace(state, { zapper: { throttle: 1, zap: true }, target: { throttle: 1 } });
-    expect(zapped.events.some((e) => e.type === "lane_locked" && e.carId === "zapper" && e.targetCarId === "target")).toBe(true);
-    expect(zapped.state.cars.find((c) => c.id === "zapper")!.voltCharge).toBe(0);
-    expect(zapped.state.cars.find((c) => c.id === "target")!.laneLockTicks).toBe(PROVISIONAL_GROOVERIDER.railZapLockTicks);
+    // Fire Rail Zap -> telegraphs zap_fired immediately and resolves after railZapTravelTicks (10 ticks)
+    const fired = advanceRace(state, { zapper: { throttle: 1, zap: true }, target: { throttle: 1 } });
+    expect(fired.events.some((e) => e.type === "zap_fired" && e.carId === "zapper" && e.targetCarId === "target")).toBe(true);
+    expect(fired.state.cars.find((c) => c.id === "zapper")!.voltCharge).toBe(0);
+    expect(fired.state.cars.find((c) => c.id === "target")!.zapIncomingTicks).toBe(PROVISIONAL_GROOVERIDER.railZapTravelTicks);
+
+    // Advance travel window without jumping -> resolves into lane_locked
+    let landedState = fired.state;
+    let lockedEvent = false;
+    for (let tick = 0; tick < PROVISIONAL_GROOVERIDER.railZapTravelTicks; tick++) {
+      const step = advanceRace(landedState, { zapper: { throttle: 1 }, target: { throttle: 1 } });
+      landedState = step.state;
+      if (step.events.some((e) => e.type === "lane_locked" && e.targetCarId === "target")) lockedEvent = true;
+    }
+    expect(lockedEvent).toBe(true);
+    expect(landedState.cars.find((c) => c.id === "target")!.laneLockTicks).toBe(PROVISIONAL_GROOVERIDER.railZapLockTicks);
 
     // Locked target cannot change lanes
-    const blocked = advanceRace(zapped.state, { zapper: { throttle: 1 }, target: { throttle: 1, laneChange: 1 } });
+    const blocked = advanceRace(landedState, { zapper: { throttle: 1 }, target: { throttle: 1, laneChange: 1 } });
     expect(blocked.state.cars.find((c) => c.id === "target")!.laneTransition).toBeNull();
 
-    // Airborne target cleanly dodges the Rail Zap
-    const dodgeReady: RaceState = {
-      ...state,
-      cars: state.cars.map((c) => c.id === "target" ? { ...c, jumpTicks: 10 } : c),
-    };
-    const dodged = advanceRace(dodgeReady, { zapper: { throttle: 1, zap: true }, target: { throttle: 1 } });
-    expect(dodged.events.some((e) => e.type === "lane_locked")).toBe(false);
-    expect(dodged.state.cars.find((c) => c.id === "target")!.laneLockTicks).toBe(0);
+    // Target reacting with Shift Jump during the 10-tick telegraph window cleanly dodges with zap_dodged!
+    let dodgeState = fired.state;
+    let sawDodged = false;
+    let sawLocked = false;
+    for (let tick = 0; tick < PROVISIONAL_GROOVERIDER.railZapTravelTicks; tick++) {
+      const step = advanceRace(dodgeState, { zapper: { throttle: 1 }, target: { throttle: 1, ...(tick === 3 ? { jump: true } : {}) } });
+      dodgeState = step.state;
+      if (step.events.some((e) => e.type === "zap_dodged" && e.carId === "target")) sawDodged = true;
+      if (step.events.some((e) => e.type === "lane_locked" && e.targetCarId === "target")) sawLocked = true;
+    }
+    expect(sawDodged).toBe(true);
+    expect(sawLocked).toBe(false);
+    expect(dodgeState.cars.find((c) => c.id === "target")!.laneLockTicks).toBe(0);
   });
 
   test("Boost and Magnet track strips grant overdrive bursts and +20% corner grip", () => {
@@ -405,5 +454,433 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     const mainTs = readFileSync(join(srcDir, "main.ts"), "utf8");
     expect(mainTs).toContain("sanitizePass");
     expect(mainTs).toContain("Math.max(1, canvas.clientWidth)");
+  });
+
+  test("All 5 stunt circuits have constant arc-length speed, clean driven lanes 0..3, zero loop self-intersection, and zero furniture clipping", () => {
+    const circuits = [
+      DINING_LOOP_TRACK,
+      BEDROOM_STUNT_TRACK,
+      KITCHEN_BLITZ_TRACK,
+      LIVING_ROOM_TRACK,
+      ROOF_GARDEN_TRACK,
+    ] as const;
+    for (const track of circuits) {
+      let minStep = Infinity;
+      let maxStep = 0;
+      let maxTurnDeg = 0;
+      let minDotTravel = 1;
+      let minUpY = 1;
+      let maxSideUp = 0;
+      const stepSize = 0.5;
+      const samples = Math.floor(track.length / stepSize);
+      const centerPts: { p: number; x: number; y: number; z: number; fx: number; fy: number; fz: number; lx: number; ly: number; lz: number; ux: number; uy: number; uz: number }[] = [];
+
+      for (let i = 0; i < samples; i++) {
+        const a = sampleTrackPose(track, i * stepSize, 1.5);
+        const b = sampleTrackPose(track, ((i + 1) * stepSize) % track.length, 1.5);
+        expect(a.frame).toBeDefined();
+        const { forward, left, up } = a.frame!;
+        expect(Math.hypot(...forward)).toBeCloseTo(1, 3);
+        expect(Math.hypot(...left)).toBeCloseTo(1, 3);
+        expect(Math.hypot(...up)).toBeCloseTo(1, 3);
+        centerPts.push({ p: i * stepSize, x: a.x, y: a.y, z: a.z, fx: forward[0], fy: forward[1], fz: forward[2], lx: left[0], ly: left[1], lz: left[2], ux: up[0], uy: up[1], uz: up[2] });
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dz = b.z - a.z;
+        const dist = Math.hypot(dx, dy, dz);
+        minStep = Math.min(minStep, dist);
+        maxStep = Math.max(maxStep, dist);
+        const dotTravel = (dx * forward[0] + dy * forward[1] + dz * forward[2]) / Math.max(1e-6, dist);
+        minDotTravel = Math.min(minDotTravel, dotTravel);
+        const fb = b.frame!.forward;
+        const dotF = Math.min(1, Math.max(-1, forward[0] * fb[0] + forward[1] * fb[1] + forward[2] * fb[2]));
+        maxTurnDeg = Math.max(maxTurnDeg, (Math.acos(dotF) * 180) / Math.PI);
+        minUpY = Math.min(minUpY, up[1]);
+        maxSideUp = Math.max(maxSideUp, Math.hypot(up[0], up[2]));
+      }
+      expect(maxStep / minStep).toBeLessThan(1.08);
+      expect(maxTurnDeg).toBeLessThan(13);
+      expect(minDotTravel).toBeGreaterThan(0.985);
+      expect(minUpY).toBeLessThan(-0.95);
+      if (track.id === "bedroom-stunt-run") {
+        expect(sampleTrackPose(track, 301, 1.5).stuntKind).toBe("corkscrew");
+        expect(maxSideUp).toBeGreaterThan(0.95);
+      }
+
+      // 1) Zero loop / ribbon self-intersection: distant track sections stay >= 6.4u apart laterally!
+      for (let i = 0; i < centerPts.length; i++) {
+        for (let j = i + 36; j < centerPts.length; j++) {
+          if (centerPts.length - (j - i) < 36) continue;
+          const a = centerPts[i]!, b = centerPts[j]!;
+          const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+          const fwd = Math.abs(dx * a.fx + dy * a.fy + dz * a.fz);
+          const nrm = Math.abs(dx * a.ux + dy * a.uy + dz * a.uz);
+          if (fwd < 0.8 && nrm < 1.15) {
+            const lat = Math.abs(dx * a.lx + dy * a.ly + dz * a.lz);
+            expect(lat).toBeGreaterThanOrEqual(6.4);
+          }
+        }
+      }
+
+      // 2) Driven-lane sweep across ALL 4 lanes (0, 1, 2, 3): zero backward fold, smooth step ratio!
+      const boxes = TRACK_SURFACES[track.id] ?? [];
+      for (const lane of [0, 1, 2, 3]) {
+        let lMin = Infinity, lMax = 0, lMaxDeg = 0;
+        const dp = 0.25;
+        const count = Math.floor(track.length / dp);
+        for (let i = 0; i < count; i++) {
+          const p = i * dp;
+          const a = sampleTrackPose(track, p, lane);
+          const b = sampleTrackPose(track, (p + dp) % track.length, lane);
+          const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+          const d = Math.hypot(dx, dy, dz);
+          lMin = Math.min(lMin, d);
+          lMax = Math.max(lMax, d);
+          const f = a.frame!.forward;
+          const dot = Math.max(-1, Math.min(1, (dx * f[0] + dy * f[1] + dz * f[2]) / Math.max(1e-6, d)));
+          lMaxDeg = Math.max(lMaxDeg, (Math.acos(dot) * 180) / Math.PI);
+          // 3) Zero track-vs-furniture AABB penetration!
+          for (const box of boxes) {
+            if (a.x > box.minX + 0.1 && a.x < box.maxX - 0.1 && a.z > box.minZ + 0.1 && a.z < box.maxZ - 0.1) {
+              expect(a.y).toBeGreaterThanOrEqual(box.topY - 0.05);
+            }
+          }
+        }
+        expect(lMax / lMin).toBeLessThan(2.9);
+        expect(lMaxDeg).toBeLessThan(8.5);
+      }
+    }
+  });
+
+  test("360° loop, helical corkscrew, and bounded chasm flight enforce speed, block midair braking freezes, and dodge zaps", () => {
+    // Dining loop apex is centered around progress 67 (interval 41..93)
+    const slow = clubRace(DINING_LOOP_TRACK, [{ id: "slow", lane: 1, progress: 67, speed: 4 }]);
+    const stalled = advanceRace(slow, { slow: { throttle: 0 } });
+    expect(stalled.events.some((e) => e.type === "crash" && e.carId === "slow" && e.cause === "deslot")).toBe(true);
+
+    const fast = clubRace(DINING_LOOP_TRACK, [{ id: "fast", lane: 1, progress: 92.6, speed: 17 }]);
+    const cleared = advanceRace(fast, { fast: { throttle: 1 } });
+    expect(cleared.events.some((e) => e.type === "stunt_bonus" && e.carId === "fast" && e.kind === "loop")).toBe(true);
+    expect(cleared.state.cars[0]!.voltCharge).toBeGreaterThanOrEqual(22);
+
+    // Bedroom helical corkscrew (263..339) awards kind: "corkscrew"
+    const cork = clubRace(BEDROOM_STUNT_TRACK, [{ id: "roller", lane: 1, progress: 338.6, speed: 17 }]);
+    const rolled = advanceRace(cork, { roller: { throttle: 1 } });
+    expect(rolled.events.some((e) => e.type === "stunt_bonus" && e.carId === "roller" && e.kind === "corkscrew")).toBe(true);
+
+    // Authoritative chasm gap flight (Dining gap 227.5..247): blocks midair lane changes AND dodges incoming Rail Zaps!
+    expect(stuntAt(DINING_LOOP_TRACK, 236, "gap")).not.toBeNull();
+    let gapState = clubRace(DINING_LOOP_TRACK, [
+      { id: "flyer", lane: 1, progress: 227.1, speed: 17 },
+      { id: "chaser", lane: 2, progress: 218, speed: 17 },
+    ]);
+    gapState = advanceRace(gapState, { flyer: { throttle: 1 }, chaser: { throttle: 1 } }).state;
+    const midAir = gapState.cars.find((c) => c.id === "flyer")!;
+    expect(midAir.gapAirTicks).toBeGreaterThan(0);
+    expect(midAir.gapLaunchSpeed).toBeGreaterThan(15);
+
+    // Attempt midair lane change + resolve incoming Rail Zap while visibly airborne over chasm!
+    gapState = {
+      ...gapState,
+      cars: gapState.cars.map((c) => c.id === "flyer" ? { ...c, zapIncomingTicks: 1, zapAttackerId: "chaser" } : c),
+    };
+    const midStep = advanceRace(gapState, { flyer: { throttle: 1, laneChange: 1 }, chaser: { throttle: 1 } });
+    const afterMid = midStep.state.cars.find((c) => c.id === "flyer")!;
+    expect(afterMid.laneTransition).toBeNull();
+    expect(midStep.events.some((e) => e.type === "zap_dodged" && e.carId === "flyer")).toBe(true);
+    expect(midStep.events.some((e) => e.type === "lane_locked" && e.targetCarId === "flyer")).toBe(false);
+
+    // Bounded ballistic chasm flight: holding BRAKE mid-chasm CANNOT freeze or suspend the car over the abyss!
+    let brakeFlight = clubRace(DINING_LOOP_TRACK, [{ id: "braker", lane: 1, progress: 227.6, speed: 17 }]);
+    let landedFromBrake = false;
+    for (let t = 0; t < 80; t++) {
+      const step = advanceRace(brakeFlight, { braker: { throttle: 0, brake: true } });
+      brakeFlight = step.state;
+      if (step.events.some((e) => e.type === "stunt_bonus" && e.kind === "gap")) { landedFromBrake = true; break; }
+    }
+    expect(landedFromBrake).toBe(true);
+    expect(brakeFlight.cars[0]!.gapAirTicks).toBe(0);
+    expect(brakeFlight.cars[0]!.progress).toBeGreaterThan(247);
+
+    // Even with Auto-Assist enabled, hugging slow inside lane 0 into Dining's 360° loop stalls under climbing gravity,
+    // while shifting onto Boost Strip lane 1 or fast outer lane 3 rockets cleanly upside-down!
+    let slowAssist = clubRace(DINING_LOOP_TRACK, [{ id: "p", lane: 0, progress: 20, speed: 17 }], true);
+    let assistStalled = false;
+    for (let t = 0; t < 160; t++) {
+      const step = advanceRace(slowAssist, { p: {} });
+      slowAssist = step.state;
+      if (step.events.some((e) => e.type === "crash" && e.cause === "deslot")) { assistStalled = true; break; }
+    }
+    expect(assistStalled).toBe(true);
+
+    let boostAssist = clubRace(DINING_LOOP_TRACK, [{ id: "p", lane: 1, progress: 20, speed: 17 }], true);
+    let assistCleared = false;
+    for (let t = 0; t < 160; t++) {
+      const step = advanceRace(boostAssist, { p: {} });
+      boostAssist = step.state;
+      if (step.events.some((e) => e.type === "stunt_bonus" && e.kind === "loop")) { assistCleared = true; break; }
+    }
+    expect(assistCleared).toBe(true);
+  });
+
+  test("Authoritative solo pause freezes simulation ticks, cars, and input lease cleanly until resumed", () => {
+    const parsedPause = parseClientCommand(JSON.stringify({
+      protocolVersion: PROTOCOL_VERSION,
+      type: "set_paused",
+      seq: 3,
+      paused: true,
+    }));
+    expect(parsedPause.type).toBe("set_paused");
+    expect(() => parseClientCommand(JSON.stringify({
+      protocolVersion: PROTOCOL_VERSION,
+      type: "set_paused",
+      seq: 4,
+      paused: "yes",
+    }))).toThrow();
+
+    const room = new Room({
+      code: "PAUS",
+      hostId: "host",
+      hostName: "Driver",
+      track: DINING_LOOP_TRACK,
+      configuration: { laps: 2, rules: "club", assist: true, voltage: 6 },
+      soloConfiguration: { botCount: 2, botDifficulty: "normal" },
+      createRaceId: () => "pause-race-1",
+    });
+    room.startRace("host");
+    // Advance past 90-tick countdown into live racing
+    for (let t = 0; t < 105; t++) room.advance();
+    expect(room.phase).toBe("racing");
+    const tickBefore = room.race!.tick;
+    const progressBefore = room.race!.cars.map((c) => c.progress);
+
+    expect(room.setPaused("host", true)).toBe(true);
+    const pausedSnap = room.snapshot("host");
+    expect(pausedSnap.paused).toBe(true);
+    expect(pausedSnap.canControlRace).toBe(false);
+
+    // Advance 120 server ticks while paused -> race tick & every car stay 100% frozen, no bot takeover!
+    for (let t = 0; t < 120; t++) room.advance();
+    expect(room.race!.tick).toBe(tickBefore);
+    expect(room.race!.cars.map((c) => c.progress)).toEqual(progressBefore);
+    expect(room.snapshot("host").players[0]!.controller).toBe("human");
+
+    // Resume -> race advances cleanly
+    expect(room.setPaused("host", false)).toBe(true);
+    for (let t = 0; t < 10; t++) room.advance();
+    expect(room.race!.tick).toBe(tickBefore + 10);
+  });
+
+  test("Multi-car Rail Zap credits the exact shooter (z-shooter) and on-demand mines drop anywhere", () => {
+    // Reproduces GPT-6.1 Sol's 3-car attribution case: z-shooter zaps b-target with a-unrelated present!
+    let state = clubRace(SYNTHETIC_CIRCULAR_TRACK, [
+      { id: "a-unrelated", lane: 0, progress: 5, speed: 15 },
+      { id: "b-target", lane: 2, progress: 34, speed: 15 },
+      { id: "z-shooter", lane: 1, progress: 20, speed: 15 },
+    ]);
+    state = {
+      ...state,
+      cars: state.cars.map((c) => c.id === "z-shooter" ? { ...c, voltCharge: 100, mineCharges: 1 } : c),
+    };
+    const fired = advanceRace(state, {
+      "a-unrelated": { throttle: 1 },
+      "b-target": { throttle: 1 },
+      "z-shooter": { throttle: 1, zap: true, useMine: true },
+    });
+    expect(fired.events.some((e) => e.type === "zap_fired" && e.carId === "z-shooter" && e.targetCarId === "b-target")).toBe(true);
+    // On-demand proximity mine dropped immediately anywhere on track!
+    expect(fired.events.some((e) => e.type === "hazard_placed" && e.carId === "z-shooter" && e.locationId === "drop-mine")).toBe(true);
+    expect(fired.state.cars.find((c) => c.id === "z-shooter")!.mineCharges).toBe(0);
+
+    let resolved = fired.state;
+    let lockedBy: string | null = null;
+    for (let t = 0; t < PROVISIONAL_GROOVERIDER.railZapTravelTicks; t++) {
+      const step = advanceRace(resolved, {
+        "a-unrelated": { throttle: 1 },
+        "b-target": { throttle: 1 },
+        "z-shooter": { throttle: 1 },
+      });
+      resolved = step.state;
+      const lock = step.events.find((e) => e.type === "lane_locked");
+      if (lock && lock.type === "lane_locked") lockedBy = lock.carId;
+    }
+    expect(lockedBy).toBe("z-shooter");
+  });
+
+  test("Dining Loop GP corners genuinely challenge 3V throttle discipline (full throttle crashes; lifting survives)", () => {
+    // Dining dl-corner-bowl runs 292..326 (inner lane 0 limit 11.0 < 3V top speed 14.04!)
+    let hot = createRace({
+      track: DINING_LOOP_TRACK,
+      configuration: { laps: 3, rules: "club", assist: false, voltage: 3 },
+      seed: 9,
+      cars: [{ id: "racer", lane: 0, progress: 294, speed: 14, profile: raceCarProfile("r2-car-club") }],
+    });
+    let hotCrashed = false;
+    for (let tick = 0; tick < 60; tick++) {
+      const step = advanceRace(hot, { racer: { throttle: 1 } });
+      hot = step.state;
+      if (step.events.some((e) => e.type === "crash" && e.cause === "deslot")) { hotCrashed = true; break; }
+    }
+    expect(hotCrashed).toBe(true);
+
+    // Lifting/modulating throttle through the same corner survives cleanly without crashing
+    let lifted = createRace({
+      track: DINING_LOOP_TRACK,
+      configuration: { laps: 3, rules: "club", assist: false, voltage: 3 },
+      seed: 9,
+      cars: [{ id: "racer", lane: 0, progress: 294, speed: 14, profile: raceCarProfile("r2-car-club") }],
+    });
+    let liftCrashed = false;
+    for (let tick = 0; tick < 60; tick++) {
+      const step = advanceRace(lifted, { racer: { throttle: tick < 20 ? 0 : 0.72 } });
+      lifted = step.state;
+      if (step.events.some((e) => e.type === "crash" && e.cause === "deslot")) { liftCrashed = true; break; }
+    }
+    expect(liftCrashed).toBe(false);
+  });
+
+  test("CrashWreckManager is framerate-independent (30Hz === 144Hz), drops off tables to room floor, and curves smoothly back", async () => {
+    const THREE = await import("three");
+    const pose = sampleTrackPose(DINING_LOOP_TRACK, 224, 3); // Right near dining table west edge!
+
+    // Compare 0.5s simulated at 30 Hz vs 144 Hz (must be virtually identical via 60 Hz fixed-step accumulator!)
+    const m30 = new CrashWreckManager();
+    const m144 = new CrashWreckManager();
+    const g30 = new THREE.Group();
+    const g144 = new THREE.Group();
+    m30.trigger("car-1", "deslot", pose, 17, 1.0, 42, "dining-loop-gp");
+    m144.trigger("car-1", "deslot", pose, 17, 1.0, 42, "dining-loop-gp");
+    for (let i = 0; i < 15; i++) m30.apply("car-1", g30, pose, 34 - i, 1 / 30, false);
+    for (let i = 0; i < 72; i++) m144.apply("car-1", g144, pose, 34 - Math.floor(i / 4.8), 1 / 144, false);
+    expect(Math.abs(g30.position.y - g144.position.y)).toBeLessThan(0.01);
+    expect(Math.abs(g30.position.x - g144.position.x)).toBeLessThan(0.01);
+
+    // Flung off the elevated dining table edge into open abyss -> plummets below tabletop height toward room floor!
+    const offEdgePose = sampleTrackPose(DINING_LOOP_TRACK, 232, 1);
+    const mDrop = new CrashWreckManager();
+    const gDrop = new THREE.Group();
+    mDrop.trigger("car-2", "deslot", offEdgePose, 18, 1.0, 77, "dining-loop-gp");
+    let minDropY = Infinity;
+    for (let i = 0; i < 40; i++) {
+      mDrop.apply("car-2", gDrop, offEdgePose, 35 - Math.floor(i * 0.5), 1 / 30, false);
+      minDropY = Math.min(minDropY, gDrop.position.y);
+    }
+    expect(minDropY).toBeLessThan(4.5); // Dropped far below y=8.3 tabletop!
+
+    // Final tick (recoveryTicksRemaining === 1) lands EXACTLY on the slot pin (0.000u endpoint error — zero pop!)
+    const reentryMid = mDrop.apply("car-2", gDrop, offEdgePose, 5, 1 / 30, false);
+    expect(reentryMid.reentering).toBe(true);
+    const reentryEnd = mDrop.apply("car-2", gDrop, offEdgePose, 1, 1 / 30, false);
+    expect(reentryEnd.reentering).toBe(true);
+    const targetX = offEdgePose.x;
+    const targetZ = offEdgePose.z;
+    expect(Math.hypot(gDrop.position.x - targetX, gDrop.position.z - targetZ)).toBeLessThan(0.01);
+    expect(mDrop.getPosition("car-2")).not.toBeNull();
+  });
+
+  test("Career enforces 3V->6V->9V tier & Special Edition unlocks, persists active cups, and spans 7 rooms + Protocol v12", () => {
+    expect(PROTOCOL_VERSION).toBe(12);
+    expect(PLAYABLE_TRACKS.length).toBe(7);
+    expect(RACING_CAR_ASSETS.length).toBe(12);
+    for (const track of PLAYABLE_TRACKS) {
+      expect(isPlayableTrackId(track.id)).toBe(true);
+      expect(trackById(track.id).id).toBe(track.id);
+    }
+    for (const car of RACING_CAR_ASSETS) {
+      const profile = raceCarProfile(car.id);
+      expect(profile.topSpeedPerSecond).toBeGreaterThan(15);
+      const parsed = parseClientCommand(JSON.stringify({
+        protocolVersion: PROTOCOL_VERSION,
+        type: "create_solo_race",
+        seq: 0,
+        name: "Tester",
+        carAssetId: car.id,
+        trackId: "living-room-gp",
+        botCount: 3,
+        botDifficulty: "normal",
+      }));
+      expect(parsed.type).toBe("create_solo_race");
+    }
+
+    // Fresh career locks 6V, 9V, and all 4 Special Editions!
+    expect(isTierUnlocked(DEFAULT_CAREER, "3v")).toBe(true);
+    expect(isTierUnlocked(DEFAULT_CAREER, "6v")).toBe(false);
+    expect(isTierUnlocked(DEFAULT_CAREER, "9v")).toBe(false);
+    expect(isCarUnlocked(DEFAULT_CAREER, "r2-car-club")).toBe(true);
+    expect(isCarUnlocked(DEFAULT_CAREER, "r2-car-muscle-cop")).toBe(false);
+    expect(isCarUnlocked(DEFAULT_CAREER, "r2-car-gt-neon")).toBe(false);
+    expect(carUnlockRequirement("r2-car-muscle-cop")).toContain("3V");
+
+    const store = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    };
+
+    // Active championship idempotent result-boundary accounting + reload/resume + final-round retry!
+    const cup = startChampionship("3v");
+    expect(recordCupRoundResult(cup, "race-r0", { You: 10, Bot: 6 })).toBe(true);
+    // Re-recording the same round is idempotent (cannot double-score!)
+    expect(recordCupRoundResult(cup, "race-r0-dup", { You: 10, Bot: 6 })).toBe(false);
+    expect(cup.scores["You"]).toBe(10);
+    saveActiveChampionship(storage, cup);
+
+    // Reloading after Round 0 finishes advances directly to Round 1 without replaying or double-counting Round 0!
+    const loaded = readActiveChampionship(storage)!;
+    const resumed = prepareResumedChampionship(loaded)!;
+    expect(resumed.round).toBe(1);
+    expect(resumed.roundFinished).toBe(false);
+    expect(resumed.scores["You"]).toBe(10);
+    expect(isChampionshipFinished(resumed)).toBe(false);
+
+    // Complete rounds 1 and 2 -> Retry Round works even on the final round!
+    expect(recordCupRoundResult(resumed, "race-r1", { You: 6, Bot: 10 })).toBe(true);
+    resumed.round = 2;
+    resumed.roundFinished = false;
+    expect(recordCupRoundResult(resumed, "race-r2", { You: 4, Bot: 10 })).toBe(true);
+    expect(isChampionshipFinished(resumed)).toBe(true);
+    expect(undoCupCurrentRound(resumed)).toBe(true);
+    expect(resumed.retriesLeft).toBe(2);
+    expect(resumed.scores["You"]).toBe(16);
+    expect(isChampionshipFinished(resumed)).toBe(false);
+
+    clearActiveChampionship(storage);
+    expect(readActiveChampionship(storage)).toBeNull();
+
+    // Winning 3V unlocks 6V tier and Interceptor 22
+    const win = recordTierVictory(storage, "3v");
+    expect(win.newlyUnlocked).toBe(true);
+    expect(isTierUnlocked(win.progress, "6v")).toBe(true);
+    expect(isTierUnlocked(win.progress, "9v")).toBe(false);
+    expect(isCarUnlocked(win.progress, "r2-car-muscle-cop")).toBe(true);
+
+    // Comparable Time Trial medals keyed by track@version:voltage:laps:mode unlock Phantom Neon at 2 medals!
+    const pars = timeTrialPars("dining-loop-gp", 3, 6);
+    expect(medalForTime(pars.gold - 1, pars)).toBe("gold");
+    expect(medalForTime(pars.silver - 0.5, pars)).toBe("silver");
+    recordTimeTrialMedal(storage, "dining-loop-gp", 6, "gold", 3, "2.0.0", false);
+    expect(readCareer(storage).medals["dining-loop-gp@2.0.0:6v:3L:manual"]).toBe("gold");
+    expect(isCarUnlocked(readCareer(storage), "r2-car-gt-neon")).toBe(false);
+    recordTimeTrialMedal(storage, "bedroom-stunt-run", 6, "silver", 3, "2.0.0", false);
+    expect(isCarUnlocked(readCareer(storage), "r2-car-gt-neon")).toBe(true);
+
+    // HUD arcade toast formatting + strict single-banner priority
+    expect(formatArcadeEventToast({ eventId: "1", announcement: "Checkpoint crossed", audio: "checkpoint", effect: "ring", cameraImpulse: 0, sourceId: null })).toBeNull();
+    expect(formatArcadeEventToast({ eventId: "2", announcement: "Ordinary collision", audio: "collision", effect: "sparks", cameraImpulse: 0.1, sourceId: null })).toBe("PAINT RUB!");
+    const stuntOverCorner = selectPriorityBanner({
+      incomingZap: false,
+      nearStunt: { kind: "corkscrew", distanceMeters: 12, inside: false },
+      corner: { inside: false, distanceMeters: 18, turnRight: true, overspeed: false },
+    });
+    expect(stuntOverCorner?.kind).toBe("stunt");
+    expect(stuntOverCorner?.label).toContain("CORKSCREW");
+    const zapOverStunt = selectPriorityBanner({
+      incomingZap: true,
+      nearStunt: { kind: "loop", distanceMeters: 0, inside: true },
+      corner: null,
+    });
+    expect(zapOverStunt?.kind).toBe("danger");
+    expect(zapOverStunt?.label).toContain("ZAP");
   });
 });

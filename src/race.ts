@@ -1,5 +1,6 @@
 import { cyclePickups } from "./pickups";
 import { stripAt } from "./track-strips";
+import { stuntAt } from "./track-stunts";
 export const TICKS_PER_SECOND = 30;
 export const TICK_SECONDS = 1 / TICKS_PER_SECOND;
 
@@ -113,6 +114,11 @@ export interface CarState {
   readonly jumpCooldown?: number;
   readonly laneLockTicks?: number;
   readonly voltCharge?: number;
+  readonly zapIncomingTicks?: number;
+  readonly zapAttackerId?: string | null;
+  /** Authoritative airborne ticks while flying across a broken-track chasm gap. */
+  readonly gapAirTicks?: number;
+  readonly gapLaunchSpeed?: number;
 }
 export interface PowerUpOpportunityState {
   readonly id: string;
@@ -183,7 +189,10 @@ export type RaceEvent =
   | (TimedEvent & { readonly type: "jump_activated"; readonly carId: string })
   | (TimedEvent & { readonly type: "side_barge"; readonly carId: string; readonly targetCarId: string; readonly direction: LaneChangeDirection })
   | (TimedEvent & { readonly type: "lane_locked"; readonly carId: string; readonly targetCarId: string; readonly ticks: number })
-  | (TimedEvent & { readonly type: "strip_boost"; readonly carId: string; readonly stripId: string });
+  | (TimedEvent & { readonly type: "strip_boost"; readonly carId: string; readonly stripId: string })
+  | (TimedEvent & { readonly type: "zap_fired"; readonly carId: string; readonly targetCarId: string })
+  | (TimedEvent & { readonly type: "zap_dodged"; readonly carId: string })
+  | (TimedEvent & { readonly type: "stunt_bonus"; readonly carId: string; readonly stuntId: string; readonly kind: "loop" | "corkscrew" | "gap" });
 
 export interface RaceCarStart {
   readonly id: string;
@@ -304,10 +313,14 @@ export const PROVISIONAL_GROOVERIDER = Object.freeze({
   voltPerSideBarge: 12,
   voltPerShieldDeflect: 25,
   railZapRangeProgress: 28,
+  railZapTravelTicks: 10,
   railZapLockTicks: 90,
+  voltPerZapDodge: 15,
+  voltPerStunt: 22,
   magnetGripMultiplier: 1.2,
   magnetApexMultiplier: 1.35,
   boostStripSlingshotTicks: 18,
+  stuntBonusSlingshotTicks: 22,
 });
 
 export const SYNTHETIC_CIRCULAR_TRACK: Track = Object.freeze({
@@ -405,7 +418,8 @@ export function createRace(options: CreateRaceOptions): RaceState {
         shieldCharges: 0, mineCharges: 0, travelled: 0, lastPickupTravel: -track.length,
         lastPickupTick: -300, bargeTicks: 0, bargeCooldown: 0,
         draftCharge: 0, slingshotTicks: 0, apexCharge: 0, apexTicks: 0, flowStreak: 0,
-        jumpTicks: 0, jumpCooldown: 0, laneLockTicks: 0, voltCharge: 0,
+        jumpTicks: 0, jumpCooldown: 0, laneLockTicks: 0, voltCharge: 0, zapIncomingTicks: 0,
+        zapAttackerId: null, gapAirTicks: 0, gapLaunchSpeed: 0,
       }),
     };
   }).sort(compareCarIds);
@@ -450,6 +464,11 @@ interface CarProposal {
   jumpCooldown: number;
   laneLockTicks: number;
   voltCharge: number;
+  zapIncomingTicks: number;
+  zapAttackerId: string | null;
+  zapResolvingThisTick: boolean;
+  gapAirTicks: number;
+  gapLaunchSpeed: number;
   activatedJump: boolean;
   activatedSideBarge: boolean;
   activatedSlingshotTicks: number;
@@ -484,13 +503,15 @@ export function advanceRace(state: RaceState, inputs: RaceInputs): { readonly st
   resolveSideBarges(state, laneResolved, events);
   resolveRailZaps(state, laneResolved, inputs, events);
 
-  // A held mine is spent only if a safe, nearby, trailing placement exists.
+  // A held mine deploys on demand behind the car under modern rules (outside stunts), or at legacy locations.
   let itemRandom = state.randomState;
   let itemSequence = state.nextHazardSequence;
   for (const motion of laneResolved) {
-    if (!isInteractive(motion) || isGhost(motion) || !inputs[motion.car.id]?.useMine || motion.mineCharges === 0) continue;
-    const placed = placeHazard(state, motion.car.progress, 0, laneResolved, hazards, itemRandom, itemSequence);
-    itemRandom = placed.randomState;
+    if (!isInteractive(motion) || isGhost(motion) || isAirborne(motion) || !inputs[motion.car.id]?.useMine || motion.mineCharges === 0) continue;
+    const placed = state.configuration.rules !== undefined
+      ? placeOnDemandMine(state, motion, laneResolved, hazards, itemSequence)
+      : placeHazard(state, motion.car.progress, 0, laneResolved, hazards, itemRandom, itemSequence);
+    itemRandom = placed.randomState ?? itemRandom;
     if (placed.hazard === null) continue;
     motion.mineCharges -= 1;
     hazards.push(placed.hazard);
@@ -570,13 +591,24 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
   const landedThisTick = dynamicRules && (car.jumpTicks ?? 0) === 1 && jumpTicks === 0;
   const laneLockTicks = dynamicRules ? Math.max(0, (car.laneLockTicks ?? 0) - 1) : 0;
   let voltCharge = dynamicRules ? clamp(car.voltCharge ?? 0, 0, PROVISIONAL_GROOVERIDER.voltMax) : 0;
-  const activatedJump = dynamicRules && !idle && !car.ghost && input?.jump === true
+  const prevZapIncoming = dynamicRules ? (car.zapIncomingTicks ?? 0) : 0;
+  const zapIncomingTicks = dynamicRules ? Math.max(0, prevZapIncoming - 1) : 0;
+  const zapResolvingThisTick = dynamicRules && prevZapIncoming === 1 && zapIncomingTicks === 0;
+  const zapAttackerId = dynamicRules && prevZapIncoming > 0 ? (car.zapAttackerId ?? null) : null;
+  // Authoritative chasm-gap flight state: cars inside a broken-track chasm are truly airborne!
+  const inGapNow = dynamicRules && !idle && stuntAt(race.track, car.progress, "gap") !== null;
+  let gapAirTicks = inGapNow ? Math.max(1, (car.gapAirTicks ?? 0) + 1) : 0;
+  const gapLaunchSpeed = inGapNow
+    ? ((car.gapAirTicks ?? 0) === 0 ? Math.max(car.speed, 1) : (car.gapLaunchSpeed ?? car.speed))
+    : 0;
+  const activatedJump = dynamicRules && !idle && !car.ghost && !inGapNow && input?.jump === true
     && jumpTicks === 0 && jumpCooldown === 0 && car.laneTransition === null;
   if (activatedJump) {
     jumpTicks = PROVISIONAL_GROOVERIDER.jumpTicks;
     jumpCooldown = PROVISIONAL_GROOVERIDER.jumpCooldownTicks;
   }
-  const activatedSideBarge = dynamicRules && !idle && !car.ghost && jumpTicks === 0
+  const airborneNow = jumpTicks > 0 || gapAirTicks > 0;
+  const activatedSideBarge = dynamicRules && !idle && !car.ghost && !airborneNow
     && input?.barge === true && boostTicksRemaining === 0 && bargeCooldown === 0;
   if (activatedBoostRam) bargeTicks = 12;
   else if (activatedSideBarge) bargeTicks = PROVISIONAL_GROOVERIDER.sideBargeTicks;
@@ -602,7 +634,8 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
       deslotPressure: Math.max(0, car.deslotPressure - PROVISIONAL_CORNERING.deslotRecoveryPerTick),
       drafting: false,
       draftCharge: 0, slingshotTicks: 0, apexCharge: 0, apexTicks: 0, flowStreak: car.crashRecoveryTicksRemaining > 0 ? 0 : flowStreak,
-      jumpTicks: 0, jumpCooldown, laneLockTicks: 0, voltCharge,
+      jumpTicks: 0, jumpCooldown, laneLockTicks: 0, voltCharge, zapIncomingTicks: 0, zapAttackerId: null, zapResolvingThisTick: false,
+      gapAirTicks: 0, gapLaunchSpeed: 0,
       activatedJump: false, activatedSideBarge: false,
       activatedSlingshotTicks: 0, activatedBoost, crashedThisTick: false,
     };
@@ -613,7 +646,7 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
     const progress = Math.max(0, transition.progress - 1 / car.profile.laneChangeDurationTicks);
     transition = progress === 0 ? null : { ...transition, progress };
   } else {
-    if (transition === null && jumpTicks === 0 && laneLockTicks === 0 && (input?.laneChange === -1 || input?.laneChange === 1)) {
+    if (transition === null && !airborneNow && laneLockTicks === 0 && (input?.laneChange === -1 || input?.laneChange === 1)) {
       const targetLane = car.lane + input.laneChange;
       if (targetLane >= 0 && targetLane <= 3) {
         transition = { from: car.lane, to: targetLane as LaneIndex, progress: 0, phase: "changing" };
@@ -626,13 +659,13 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
   }
 
   if (dynamicRules && !car.ghost) {
-    if (slipstream > 0 && jumpTicks === 0) {
+    if (slipstream > 0 && !airborneNow) {
       draftCharge = clamp(draftCharge + PROVISIONAL_DYNAMICS.draftChargePerTick, 0, 1);
       voltCharge = clamp(voltCharge + PROVISIONAL_GROOVERIDER.voltPerDraftTick, 0, PROVISIONAL_GROOVERIDER.voltMax);
     } else {
       draftCharge = Math.max(0, draftCharge - PROVISIONAL_DYNAMICS.draftDecayPerTick);
     }
-    if (jumpTicks === 0 && stripAt(race.track, car.progress, occupiedLanes(car), "volt") !== null) {
+    if (!airborneNow && stripAt(race.track, car.progress, occupiedLanes(car), "volt") !== null) {
       voltCharge = clamp(voltCharge + PROVISIONAL_GROOVERIDER.voltPerStripTick, 0, PROVISIONAL_GROOVERIDER.voltMax);
     }
     if (startedLaneChange && draftCharge >= PROVISIONAL_DYNAMICS.slingshotThreshold) {
@@ -671,9 +704,29 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
     ? Math.min(unrestricted, corneringTarget(race.track, car, race.configuration.rules !== undefined))
     : unrestricted * throttle;
 
-  const speed = car.speed < target
+  let speed = car.speed < target
     ? Math.min(target, car.speed + car.profile.accelerationPerSecondSquared * accelMultiplier * TICK_SECONDS)
     : Math.max(target, car.speed - (input?.brake || assisted ? car.profile.brakingPerSecondSquared : 3) * TICK_SECONDS);
+
+  // Authoritative bounded ballistic chasm flight: once launched off a ramp into open air (`inGapNow`),
+  // tires leave the copper rail so braking/throttle CANNOT freeze or reverse midair flight!
+  if (inGapNow) {
+    speed = Math.max(gapLaunchSpeed * 0.88, car.speed * 0.996);
+  }
+
+  // Real vertical-loop gravity: climbing up a 360° loop pulls speed back (so slow inside-lane entries can
+  // genuinely stall even with Auto-Assist unless you take the fast outer line or hit the launch Boost Strip!),
+  // while plunging down the backside whips you out with extra speed!
+  if (dynamicRules && !car.ghost) {
+    const activeLoop = stuntAt(race.track, car.progress);
+    if (activeLoop !== null && (activeLoop.stunt.kind === "loop" || activeLoop.stunt.kind === "corkscrew")) {
+      const climbSine = Math.sin(activeLoop.fraction * Math.PI * 2);
+      const voltScale = car.profile.topSpeedPerSecond / 18;
+      const baseGravity = (activeLoop.stunt.kind === "loop" ? 15.5 : 11.5) * voltScale;
+      const dragScale = climbSine > 0 && (boosting || slingshotting) ? 0.38 : 1;
+      speed = clamp(speed - climbSine * baseGravity * dragScale * TICK_SECONDS, 0, unrestricted * 1.12);
+    }
+  }
 
   if (dynamicRules && !car.ghost) {
     const corner = activeCorner(race.track, car);
@@ -715,9 +768,10 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
     ghostMinimumTicksRemaining: car.ghostMinimumTicksRemaining,
     shieldTicksRemaining, boostTicksRemaining, boostCharges,
     deslotPressure,
-    drafting: slipstream > 0 && jumpTicks === 0,
+    drafting: slipstream > 0 && !airborneNow,
     draftCharge, slingshotTicks, apexCharge, apexTicks, flowStreak,
-    jumpTicks, jumpCooldown, laneLockTicks, voltCharge,
+    jumpTicks, jumpCooldown, laneLockTicks, voltCharge, zapIncomingTicks, zapAttackerId, zapResolvingThisTick,
+    gapAirTicks, gapLaunchSpeed,
     activatedJump, activatedSideBarge, activatedSlingshotTicks,
     activatedBoost, crashedThisTick: false,
   };
@@ -798,6 +852,32 @@ function resolveDeslots(race: RaceState, motions: readonly CarProposal[], events
   const warning = PROVISIONAL_CORNERING.deslotThreshold * PROVISIONAL_CORNERING.deslotWarningFraction;
   for (const motion of [...motions].sort((a, b) => compareCarIds(a.car, b.car))) {
     if (!isInteractive(motion) || isGhost(motion)) continue;
+    // Check 360° vertical loop / helical corkscrew momentum stall & chasm jump shortfall on stunt circuits
+    if (race.configuration.rules !== undefined) {
+      const stuntHit = stuntAt(race.track, motion.car.progress);
+      if (stuntHit !== null) {
+        const minSpeed = motion.car.profile.topSpeedPerSecond * stuntHit.stunt.minSpeedFraction;
+        if ((stuntHit.stunt.kind === "loop" || stuntHit.stunt.kind === "corkscrew")
+          && ((stuntHit.fraction >= 0.34 && stuntHit.fraction <= 0.66 && motion.speed < minSpeed)
+            || (stuntHit.fraction >= 0.14 && stuntHit.fraction <= 0.55 && motion.speed < 2.2))) {
+          motion.deslotPressure = 0;
+          crashCar(motion, 0, "deslot", stuntHit.stunt.id, race, 0, events);
+          continue;
+        }
+        if (stuntHit.stunt.kind === "gap") {
+          const gapSpan = forwardDistance(stuntHit.stunt.fromProgress, stuntHit.stunt.toProgress, race.track.length);
+          const maxFlightTicks = Math.ceil((gapSpan / Math.max(4, minSpeed)) * 30) + 12;
+          const shortOfRamp = stuntHit.fraction >= 0.16 && stuntHit.fraction <= 0.48
+            && motion.gapLaunchSpeed < minSpeed && motion.speed < minSpeed
+            && motion.boostTicksRemaining === 0 && motion.jumpTicks === 0;
+          if (shortOfRamp || motion.gapAirTicks > maxFlightTicks) {
+            motion.deslotPressure = 0;
+            crashCar(motion, 0, "deslot", stuntHit.stunt.id, race, 0, events);
+            continue;
+          }
+        }
+      }
+    }
     const corner = activeCorner(race.track, motion.car);
     if (corner === null) continue;
     if (motion.deslotPressure >= PROVISIONAL_CORNERING.deslotThreshold) {
@@ -886,6 +966,26 @@ function resolveSideBarges(race: RaceState, motions: readonly CarProposal[], eve
 function resolveRailZaps(race: RaceState, motions: readonly CarProposal[], inputs: RaceInputs, events: RaceEvent[]): void {
   if (race.configuration.rules === undefined) return;
   const ordered = [...motions].sort((a, b) => compareCarIds(a.car, b.car));
+  // 1. Resolve incoming telegraphed rail zaps arriving this tick (0.33s travel gives a real Jump/Shield dodge window!)
+  for (const victim of ordered) {
+    if (!victim.zapResolvingThisTick || !isInteractive(victim) || isGhost(victim)) continue;
+    if (isAirborne(victim)) {
+      victim.voltCharge = clamp(victim.voltCharge + PROVISIONAL_GROOVERIDER.voltPerZapDodge, 0, PROVISIONAL_GROOVERIDER.voltMax);
+      events.push({ type: "zap_dodged", carId: victim.car.id, tick: race.tick, timeSeconds: race.tick * TICK_SECONDS });
+      continue;
+    }
+    if (consumeShield(victim, "rail-zap", race, 0, events)) continue;
+    victim.laneLockTicks = Math.max(victim.laneLockTicks, PROVISIONAL_GROOVERIDER.railZapLockTicks);
+    const attackerId = victim.zapAttackerId
+      ?? ordered.find((other) => other.car.id !== victim.car.id)?.car.id
+      ?? victim.car.id;
+    victim.zapAttackerId = null;
+    events.push({
+      type: "lane_locked", carId: attackerId, targetCarId: victim.car.id,
+      ticks: victim.laneLockTicks, tick: race.tick, timeSeconds: race.tick * TICK_SECONDS,
+    });
+  }
+  // 2. Launch new telegraphed rail zaps when a car fires at 100% Volt
   for (const attacker of ordered) {
     if (!isInteractive(attacker) || isGhost(attacker) || isAirborne(attacker)) continue;
     if (inputs[attacker.car.id]?.zap !== true || attacker.voltCharge < PROVISIONAL_GROOVERIDER.voltMax) continue;
@@ -901,13 +1001,11 @@ function resolveRailZaps(race: RaceState, motions: readonly CarProposal[], input
     }
     if (target === null) continue;
     attacker.voltCharge = 0;
-    // Airborne cars leave the electrified rails and cleanly dodge the Rail Zap.
-    if (isAirborne(target)) continue;
-    if (consumeShield(target, attacker.car.id, race, 0, events)) continue;
-    target.laneLockTicks = Math.max(target.laneLockTicks, PROVISIONAL_GROOVERIDER.railZapLockTicks);
+    target.zapIncomingTicks = PROVISIONAL_GROOVERIDER.railZapTravelTicks;
+    target.zapAttackerId = attacker.car.id;
     events.push({
-      type: "lane_locked", carId: attacker.car.id, targetCarId: target.car.id,
-      ticks: target.laneLockTicks, tick: race.tick, timeSeconds: race.tick * TICK_SECONDS,
+      type: "zap_fired", carId: attacker.car.id, targetCarId: target.car.id,
+      tick: race.tick, timeSeconds: race.tick * TICK_SECONDS,
     });
   }
 }
@@ -1190,10 +1288,45 @@ function crashCar(motion: CarProposal, distance: number, cause: CrashCause, sour
   motion.flowStreak = 0;
   motion.jumpTicks = 0;
   motion.laneLockTicks = 0;
+  motion.zapIncomingTicks = 0;
+  motion.zapAttackerId = null;
+  motion.gapAirTicks = 0;
+  motion.gapLaunchSpeed = 0;
   motion.ghost = false;
   motion.ghostMinimumTicksRemaining = 0;
   motion.crashedThisTick = true;
   events.push({ type: "crash", carId: motion.car.id, cause, sourceId, tick: race.tick, timeSeconds: (race.tick + fraction) * TICK_SECONDS });
+}
+
+function placeOnDemandMine(
+  race: RaceState,
+  dropper: CarProposal,
+  motions: readonly CarProposal[],
+  hazards: readonly HazardState[],
+  sequence: number,
+): { hazard: HazardState | null; randomState?: number } {
+  const dropProgress = modulo(dropper.car.progress - 2.6, race.track.length);
+  if (stuntAt(race.track, dropProgress) !== null) return { hazard: null };
+  const lane = dropper.lane;
+  const blocked = motions.some((m) => m.car.id !== dropper.car.id && isInteractive(m) && !isGhost(m)
+    && occupiedLanes(m).includes(lane) && cyclicClearance(dropProgress, m.car.progress, race.track.length) <= 3.5)
+    || (race.track.fixedObstacles ?? []).some((o) => o.lane === lane && cyclicClearance(dropProgress, o.progress, race.track.length) <= 3)
+    || hazards.some((h) => h.lane === lane && cyclicClearance(dropProgress, h.progress, race.track.length) <= 3);
+  if (blocked) return { hazard: null };
+  const viableOtherLane = race.track.lanes.some((candidate) => candidate.index !== lane
+    && !(race.track.fixedObstacles ?? []).some((o) => o.lane === candidate.index && cyclicClearance(dropProgress, o.progress, race.track.length) <= 3)
+    && !hazards.some((h) => h.phase === "active" && h.lane === candidate.index && cyclicClearance(dropProgress, h.progress, race.track.length) <= 3));
+  if (!viableOtherLane) return { hazard: null };
+  return {
+    hazard: {
+      id: `hazard-${sequence}`,
+      locationId: "drop-mine",
+      progress: Number(dropProgress.toFixed(3)),
+      lane,
+      phase: "warning",
+      ticksRemaining: PROVISIONAL_DURATIONS.hazardWarningTicks,
+    },
+  };
 }
 
 function placeHazard(race: RaceState, collectorProgress: number, placementFraction: number, motions: readonly CarProposal[], hazards: readonly HazardState[], randomState: number, sequence: number): { hazard: HazardState | null; randomState: number } {
@@ -1292,6 +1425,7 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
         bargeTicks: motion.bargeTicks, bargeCooldown: motion.bargeCooldown,
         draftCharge: 0, slingshotTicks: 0, apexCharge: 0, apexTicks: 0, flowStreak: 0,
         jumpTicks: 0, jumpCooldown: motion.jumpCooldown, laneLockTicks: 0, voltCharge: motion.voltCharge,
+        zapIncomingTicks: 0, zapAttackerId: null, gapAirTicks: 0, gapLaunchSpeed: 0,
       }),
     };
   }
@@ -1365,7 +1499,22 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
         });
       }
     }
+    // Award stunt bonus surge & Volt charge when cleanly clearing a 360° vertical loop or chasm jump!
+    const prevStunt = stuntAt(race.track, startProgress);
+    const nextStunt = stuntAt(race.track, nextProgress);
+    if (prevStunt !== null && (nextStunt === null || nextStunt.stunt.id !== prevStunt.stunt.id)) {
+      slingshotTicks = Math.max(slingshotTicks, PROVISIONAL_GROOVERIDER.stuntBonusSlingshotTicks);
+      voltCharge = clamp(voltCharge + PROVISIONAL_GROOVERIDER.voltPerStunt, 0, PROVISIONAL_GROOVERIDER.voltMax);
+      events.push({
+        type: "stunt_bonus", carId: car.id, stuntId: prevStunt.stunt.id, kind: prevStunt.stunt.kind,
+        tick: race.tick, timeSeconds: (race.tick + 1) * TICK_SECONDS,
+      });
+    }
   }
+  const inGapNext = race.configuration.rules !== undefined && result === "racing"
+    && motion.crashRecoveryTicksRemaining === 0 && stuntAt(race.track, nextProgress, "gap") !== null;
+  const finalGapAirTicks = inGapNext ? Math.max(1, motion.gapAirTicks) : 0;
+  const finalGapLaunchSpeed = inGapNext ? (motion.gapLaunchSpeed > 0 ? motion.gapLaunchSpeed : Math.max(motion.speed, 1)) : 0;
   return {
     ...car,
     progress: nextProgress,
@@ -1390,6 +1539,10 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
       jumpCooldown: result === "racing" ? motion.jumpCooldown : 0,
       laneLockTicks: result === "racing" ? motion.laneLockTicks : 0,
       voltCharge: result === "racing" ? voltCharge : 0,
+      zapIncomingTicks: result === "racing" ? motion.zapIncomingTicks : 0,
+      zapAttackerId: result === "racing" && motion.zapIncomingTicks > 0 ? motion.zapAttackerId : null,
+      gapAirTicks: finalGapAirTicks,
+      gapLaunchSpeed: finalGapLaunchSpeed,
     }),
     crashRecoveryTicksRemaining: motion.crashRecoveryTicksRemaining,
     ghost: motion.ghost,
@@ -1449,7 +1602,7 @@ function catchFraction(trailing: CarProposal, leading: CarProposal, gap: number)
   return (gap - PROVISIONAL_CONTACT.minimumLongitudinalGap) / relativeDistance;
 }
 function isInteractive(motion: CarProposal): boolean { return motion.car.result === "racing" && motion.crashRecoveryTicksRemaining === 0 && !motion.crashedThisTick; }
-function isAirborne(motion: Pick<CarProposal, "jumpTicks">): boolean { return motion.jumpTicks > 0; }
+function isAirborne(motion: Pick<CarProposal, "jumpTicks" | "gapAirTicks">): boolean { return motion.jumpTicks > 0 || motion.gapAirTicks > 0; }
 function isGhost(value: Pick<CarState, "ghost"> | Pick<CarProposal, "ghost">): boolean { return value.ghost; }
 function findMotion(motions: readonly CarProposal[], id: string): CarProposal { return motions.find((motion) => motion.car.id === id)!; }
 function occupiedLanes(value: Pick<CarProposal, "lane" | "transition"> | Pick<CarState, "lane" | "laneTransition">): readonly LaneIndex[] {
@@ -1503,6 +1656,7 @@ function eventSourceId(event: RaceEvent): string {
   if ("checkpointId" in event) return event.checkpointId;
   if ("cornerId" in event) return event.cornerId;
   if ("stripId" in event) return event.stripId;
+  if ("stuntId" in event) return event.stuntId;
   if ("targetCarId" in event) return event.targetCarId;
   return "";
 }
@@ -1637,8 +1791,18 @@ export function applyLaunchBoosts(
 
 export function raceCarProfile(assetId: string, voltage: 3 | 6 | 9 = 6): CarProfile {
   const profiles: Record<string, readonly [number, number, number, number]> = {
-    "r2-car-club": [9, 18, 17, 6], "r2-car-muscle": [7.5, 19, 14, 8],
-    "r2-car-prototype": [10, 17.5, 17, 5], "r2-car-gt": [8.5, 18.5, 19, 6],
+    "r2-car-club": [9, 18, 17, 6],
+    "r2-car-muscle": [7.5, 19, 14, 8],
+    "r2-car-prototype": [10, 17.5, 17, 5],
+    "r2-car-gt": [8.5, 18.5, 19, 6],
+    "toy-car-sport": [9.4, 18.2, 17.5, 5],
+    "toy-car-starter": [8.8, 17.8, 18.5, 6],
+    "toy-car-offroad": [8.2, 18.8, 15.5, 7],
+    "toy-car-family": [8.4, 18.6, 16.5, 7],
+    "r2-car-muscle-cop": [8.0, 19.1, 15.0, 7],
+    "r2-car-prototype-chrome": [10.1, 17.7, 17.5, 5],
+    "r2-car-gt-neon": [8.9, 18.6, 19.2, 6],
+    "r2-car-club-gold": [9.5, 18.4, 18.0, 6],
   };
   const [acceleration, speed, braking, laneTicks] = profiles[assetId] ?? profiles["r2-car-club"]!;
   const scale = voltage === 3 ? 0.78 : voltage === 9 ? 1.22 : 1;

@@ -12,14 +12,54 @@ import {
   type SceneAtmosphereController,
 } from "./dining-atmosphere";
 import {
+  buildBedroomRoom,
+  buildDiningLoopRoom,
+  buildKitchenRoom,
+  buildLivingRoom,
+  buildRoofGardenRoom,
+} from "./room-builders";
+import { RaceCameraRig } from "./camera-rig";
+import { formatArcadeEventToast, selectPriorityBanner } from "./hud";
+import {
   CAR_LIVERY_COLORS,
   CAR_SPEC_BARS,
   buildEnhancedCar,
   updateEnhancedCar,
   updatePreviewCarLighting,
 } from "./car-visuals";
+import { CrashWreckManager } from "./crash-physics";
+import {
+  CHAMPIONSHIP_TIERS,
+  carUnlockRequirement,
+  championshipStandings,
+  clearActiveChampionship,
+  isCarUnlocked,
+  isChampionshipFinished,
+  isTierUnlocked,
+  medalForTime,
+  prepareResumedChampionship,
+  readActiveChampionship,
+  readCareer,
+  recordCupRoundResult,
+  recordTierVictory,
+  recordTimeTrialMedal,
+  saveActiveChampionship,
+  startChampionship,
+  timeTrialPars,
+  undoCupCurrentRound,
+  type ActiveChampionship,
+  type ChampionshipTierId,
+} from "./championship";
 import { buildTrackCornerMarkers, buildTrackStrips, createRaceVfx } from "./race-vfx";
 import { stripAt } from "./track-strips";
+import { stuntAt, stuntsForTrack } from "./track-stunts";
+import {
+  BEDROOM_STUNT_TRACK,
+  DINING_LOOP_TRACK,
+  KITCHEN_BLITZ_TRACK,
+  LIVING_ROOM_TRACK,
+  ROOF_GARDEN_TRACK,
+} from "./stunt-tracks";
 import { createRaceMap } from "./race-map";
 import { createSpeedLines } from "./speed-lines";
 import { buildWorkshop } from "./workshop-scenery";
@@ -70,12 +110,9 @@ import {
 } from "./race";
 import {
   PROVISIONAL_PRESENTATION,
-  chaseCameraPose,
   raceStandings,
   sampleTrackPose,
   selectCameraCarId,
-  speedCameraFov,
-  type CameraPose,
   type TrackPose,
 } from "./presentation";
 import {
@@ -98,6 +135,15 @@ document.body.dataset.phase = "garage";
 const raceCallout = requiredElement("race-callout", HTMLElement);
 const leaderboard = requiredElement("race-leaderboard", HTMLOListElement);
 const cameraButton = requiredElement("camera-button", HTMLButtonElement);
+const pauseButton = requiredElement("pause-button", HTMLButtonElement);
+const pauseOverlay = requiredElement("pause-overlay", HTMLElement);
+const resumeRaceButton = requiredElement("resume-race-button", HTMLButtonElement);
+const pauseSettingsButton = requiredElement("pause-settings-button", HTMLButtonElement);
+const pauseGarageButton = requiredElement("pause-garage-button", HTMLButtonElement);
+const modeManualBtn = requiredElement("mode-manual-btn", HTMLButtonElement);
+const modeAssistBtn = requiredElement("mode-assist-btn", HTMLButtonElement);
+const cupResumeButton = requiredElement("cup-resume-button", HTMLButtonElement);
+const retryRoundButton = requiredElement("retry-round-button", HTMLButtonElement);
 const moodButton = requiredElement("mood-button", HTMLButtonElement);
 const moodSelect = requiredElement("mood-select", HTMLSelectElement);
 const fullscreenButton = requiredElement("fullscreen-button", HTMLButtonElement);
@@ -111,7 +157,9 @@ const minimapCaption = requiredElement("minimap-caption", HTMLElement);
 const sceneCaption = requiredElement("scene-caption", HTMLElement);
 const circuitPills = [...document.querySelectorAll<HTMLButtonElement>("[data-track-id]")];
 
-const CAMERA_LABELS = ["Chase", "Low", "Bonnet", "Wide"] as const;
+const CAMERA_LABELS = ["Arcade", "Bumper", "Bonnet", "Wide"] as const;
+const RIVAL_CALLSIGNS = ["Apex Maya", "Turbo Rex", "Volt Jin"] as const;
+const SCALE_KMH_FACTOR = 11.8;
 const MOODS: readonly LightingMood[] = ["golden", "sunset", "night"];
 const MOOD_LABELS: Readonly<Record<LightingMood, string>> = {
   golden: "Golden",
@@ -162,6 +210,13 @@ const voltMeter = requiredElement("volt-meter", HTMLElement);
 const voltLabel = requiredElement("volt-label", HTMLElement);
 const voltFill = requiredElement("volt-fill", HTMLElement);
 const laneLockWarning = requiredElement("lane-lock-warning", HTMLElement);
+const zapIncomingWarning = requiredElement("zap-incoming-warning", HTMLElement);
+const voltageBadge = requiredElement("voltage-badge", HTMLElement);
+const speedArcPath = document.getElementById("speed-arc") as SVGPathElement | null;
+const voltArcPath = document.getElementById("volt-arc") as SVGPathElement | null;
+const careerStatus = requiredElement("career-status", HTMLElement);
+const unlockBanner = requiredElement("unlock-banner", HTMLElement);
+const careerButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-tier]")];
 
 const slingshotMeter = requiredElement("slingshot-meter", HTMLElement);
 const slingshotLabel = requiredElement("slingshot-label", HTMLElement);
@@ -199,7 +254,11 @@ let runSamples: [number, number, number][] = [];
 let sectorTimes: number[] = [];
 let lastSectorAt = 0;
 const sectorEvents = new Set<string>();
-let cup: { round: number; scores: Record<string, number>; completed: string[] } | null = null;
+let activeCup: ActiveChampionship | null = null;
+const lastRacingSpeed = new Map<string, number>();
+let lastLocalStuntId: string | null = null;
+const pendingCrashVisuals: { readonly carId: string; readonly cause: "fixed_obstacle" | "boosted_impact" | "hazard" | "deslot"; readonly tick: number }[] = [];
+const pendingZapBolts: { readonly fromId: string; readonly toId: string }[] = [];
 
 // Per-race local telemetry for results summary
 let raceTelemetry = { topSpeedKmh: 0, slingshots: 0, apexes: 0, bestSector: Infinity };
@@ -243,9 +302,11 @@ const CAR_SELECTION_KEY = "slots:selected-car";
 const TRACK_SELECTION_KEY = "slots:selected-track";
 const MOOD_KEY = "slots:lighting-mood";
 let selectedCarAssetId = readLocal(CAR_SELECTION_KEY) ?? DEFAULT_CAR_ASSET_ID;
-if (!isRacingCarAssetId(selectedCarAssetId)) selectedCarAssetId = DEFAULT_CAR_ASSET_ID;
+if (!isRacingCarAssetId(selectedCarAssetId) || !isCarUnlocked(readCareer(localStorage), selectedCarAssetId)) {
+  selectedCarAssetId = DEFAULT_CAR_ASSET_ID;
+}
 const storedTrack = readLocal(TRACK_SELECTION_KEY);
-let selectedTrackId: PlayableTrackId = isPlayableTrackId(storedTrack) ? storedTrack : "dining-table-run";
+let selectedTrackId: PlayableTrackId = isPlayableTrackId(storedTrack) ? storedTrack : "dining-loop-gp";
 const storedMood = readLocal(MOOD_KEY);
 let activeMood: LightingMood = storedMood === "sunset" || storedMood === "night" ? storedMood : "golden";
 let assetsReady = false;
@@ -255,6 +316,7 @@ let onMoodChange: ((mood: LightingMood) => void) | null = null;
 buildGarage();
 applyCircuitLabels(selectedTrackId);
 applyMoodUi(activeMood);
+refreshCareerUi();
 assetRetry.addEventListener("click", () => location.reload());
 
 const LAST_ROOM_KEY = "slots:last-room";
@@ -275,15 +337,17 @@ let protocolFailure = false;
 let reconnectAttempts = 0;
 let reconnecting = false;
 let pendingSetup = false;
+let pendingAutoSoloStart = false;
 let identity: Extract<ServerMessage, { type: "identity" }> | null = null;
 let socket!: WebSocket;
 const feedbackConsumer = new EventFeedbackConsumer();
 const feedbackQueue: EventFeedback[] = [];
 const recordedRaces = new Set<string>();
 const PICKUP_HEIGHT = 0.95;
-let openPanel: "closed" | "settings" | "credits" = "closed";
+let openPanel: "closed" | "settings" | "credits" | "pause" = "closed";
 let settings = parseStoredSettings(readLocal(SETTINGS_KEY));
 const raceAudio = new RaceAudio(settings);
+raceAudio.setTrackTheme(selectedTrackId);
 
 cameraButton.addEventListener("click", cycleCamera);
 function cycleCamera(): void {
@@ -369,26 +433,84 @@ window.setInterval(() => {
   if (canControlRace() || canRevCountdown()) sendInput();
 }, 100);
 
-soloButton.addEventListener("click", () => { cup = null; sendSetup("create_solo_race"); });
-cupButton.addEventListener("click", () => {
-  cup = { round: 0, scores: {}, completed: [] }; voltageControl.value = "3";
+soloButton.addEventListener("click", () => { activeCup = null; sendSetup("create_solo_race"); });
+function launchChampionshipTier(tierId: ChampionshipTierId, resumed?: ActiveChampionship): void {
+  if (resumed === undefined && !isTierUnlocked(readCareer(localStorage), tierId)) {
+    showConnectionMessage("Win the previous Championship Cup to unlock this voltage tier.");
+    return;
+  }
+  const cup = resumed !== undefined ? prepareResumedChampionship(resumed) : startChampionship(tierId);
+  if (cup === null) {
+    clearActiveChampionship(localStorage);
+    refreshCareerUi();
+    return;
+  }
+  activeCup = cup;
+  saveActiveChampionship(localStorage, activeCup);
+  const trackId = activeCup.tier.tracks[activeCup.round] ?? activeCup.tier.tracks[0]!;
+  selectedTrackId = trackId;
+  applyCircuitLabels(trackId);
+  onTrackChange?.(trackId);
+  voltageControl.value = String(activeCup.tier.voltage);
+  lapsControl.value = String(activeCup.tier.laps);
+  soloBotCount.value = "3";
+  soloBotDifficulty.value = activeCup.tier.difficulty;
   if (presetControl.value === "trial") presetControl.value = "club";
+  updateRaceOptions();
+  refreshCareerUi();
   sendSetup("create_solo_race");
+}
+for (const btn of careerButtons) {
+  btn.addEventListener("click", () => {
+    void raceAudio.activate();
+    const tier = btn.dataset.tier as ChampionshipTierId;
+    launchChampionshipTier(tier);
+  });
+}
+cupResumeButton.addEventListener("click", () => {
+  void raceAudio.activate();
+  const saved = readActiveChampionship(localStorage);
+  if (saved !== null) launchChampionshipTier(saved.tier.id, saved);
 });
-garageButton.addEventListener("click", () => { forgetReconnect(); location.reload(); });
+cupButton.addEventListener("click", () => {
+  void raceAudio.activate();
+  launchChampionshipTier("3v");
+});
+modeManualBtn.addEventListener("click", () => {
+  assistControl.checked = false;
+  updateRaceOptions();
+});
+modeAssistBtn.addEventListener("click", () => {
+  assistControl.checked = true;
+  updateRaceOptions();
+});
+pauseButton.addEventListener("click", () => {
+  void raceAudio.activate();
+  setPanel(openPanel === "pause" ? "closed" : "pause");
+});
+resumeRaceButton.addEventListener("click", () => setPanel("closed"));
+pauseSettingsButton.addEventListener("click", () => setPanel("settings"));
+pauseGarageButton.addEventListener("click", () => { forgetReconnect(); location.reload(); });
+garageButton.addEventListener("click", () => {
+  if (activeCup !== null && isChampionshipFinished(activeCup)) clearActiveChampionship(localStorage);
+  forgetReconnect();
+  location.reload();
+});
 function updateRaceOptions(): void {
   const trial = presetControl.value === "trial";
   soloBotCount.disabled = trial; soloBotDifficulty.disabled = trial; cupButton.hidden = trial;
   createButton.hidden = trial;
+  modeManualBtn.setAttribute("aria-pressed", String(!assistControl.checked));
+  modeAssistBtn.setAttribute("aria-pressed", String(assistControl.checked));
   rulesDescription.textContent = trial
-    ? "No items, no bots. Race your personal-best ghost; nail clean corners for Apex Exit momentum."
+    ? "No items, no bots. Race your personal-best ghost and earn Gold/Silver/Bronze par medals."
     : presetControl.value === "party"
       ? "Shared pickups with comeback item odds. Draft + switch lane to Slingshot; chain 3 clean corners for a free Boost."
-      : "Shared pickups with equal odds. Draft + switch lane to Slingshot; chain clean corners for Apex Flow.";
-  soloSummary.textContent = `${lapsControl.value} ${lapsControl.value === "1" ? "lap" : "laps"} · ${trial ? "Time Trial · personal-best ghost" : `${soloBotCount.value} ${soloBotDifficulty.value} opponents`} · ${voltageControl.value}V · ${assistControl.checked ? "automatic throttle" : "manual throttle"}`;
+      : "Full 4-car stunt racing with 360° loops, helical corkscrews, open-abyss jumps, and telegraphed Rail Zaps.";
+  soloSummary.textContent = `${lapsControl.value} ${lapsControl.value === "1" ? "lap" : "laps"} · ${trial ? "Time Trial · personal-best ghost" : `${soloBotCount.value} ${soloBotDifficulty.value} opponents`} · ${voltageControl.value}V · ${assistControl.checked ? "auto-assist" : "manual trigger"}`;
   startInstructions.textContent = assistControl.checked
-    ? "Automatic throttle & corner braking. A / D changes lanes, Shift jumps hazards, F side-barges, X fires Rail Zap at 100% Volt!"
-    : "Hold W / ↑ throttle, S / ↓ brake, A / D lanes, Shift jumps hazards, F barges rivals, X fires Rail Zap at 100% Volt!";
+    ? "Auto-Assist throttle · A / D lanes (tap rival to Barge), Shift jumps hazards & zaps, Space boosts, X fires Rail Zap at 100% Volt."
+    : "Manual Trigger: Hold W / ↑ gas, S / ↓ brake, A / D lanes, Shift jumps hazards & zaps, F barges, Space boosts, X fires Rail Zap!";
 }
 for (const control of [presetControl, voltageControl, lapsControl, assistControl, soloBotCount, soloBotDifficulty]) control.addEventListener("change", updateRaceOptions);
 updateRaceOptions();
@@ -397,18 +519,50 @@ joinButton.addEventListener("click", () => sendSetup("join_room"));
 startButton.addEventListener("click", () => {
   if (assetsReady && snapshots?.current.state.canStartRace === true) send({ type: "start_race" });
 });
+function restartSoloRoomForTrack(nextTrack: PlayableTrackId): void {
+  selectedTrackId = nextTrack;
+  applyCircuitLabels(nextTrack);
+  onTrackChange?.(nextTrack);
+  snapshots = null;
+  identity = null;
+  forgetReconnect();
+  pendingSetup = false;
+  pendingAutoSoloStart = true;
+  const oldSocket = socket;
+  connect();
+  oldSocket.close();
+  canvas.focus();
+}
+retryRoundButton.addEventListener("click", () => {
+  void raceAudio.activate();
+  if (!assetsReady || activeCup === null || !undoCupCurrentRound(activeCup)) return;
+  saveActiveChampionship(localStorage, activeCup);
+  refreshCareerUi();
+  restartSoloRoomForTrack(activeCup.tier.tracks[activeCup.round]!);
+});
 rematchButton.addEventListener("click", () => {
   void raceAudio.activate();
   const message = snapshots?.current;
   if (assetsReady && message?.state.canRematch === true && message.raceId !== null) {
-    if (cup !== null && cup.round < 2) { cup.round += 1; voltageControl.value = String([3, 6, 9][cup.round]); }
-    else if (cup !== null) cup = null;
-    send({ type: "rematch", raceId: message.raceId, ...(cup === null ? {} : { configuration: selectedConfiguration() }) });
+    if (activeCup !== null && activeCup.round < activeCup.tier.tracks.length - 1) {
+      activeCup.round += 1;
+      activeCup.roundFinished = false;
+      saveActiveChampionship(localStorage, activeCup);
+      refreshCareerUi();
+      restartSoloRoomForTrack(activeCup.tier.tracks[activeCup.round]!);
+      return;
+    }
+    if (activeCup !== null) {
+      activeCup = null;
+      clearActiveChampionship(localStorage);
+      refreshCareerUi();
+    }
+    send({ type: "rematch", raceId: message.raceId });
     canvas.focus();
   }
 });
-settingsButton.addEventListener("click", () => { void raceAudio.activate(); setPanel(panelVisibility(openPanel, "settings")); });
-creditsButton.addEventListener("click", () => { void raceAudio.activate(); setPanel(panelVisibility(openPanel, "credits")); });
+settingsButton.addEventListener("click", () => { void raceAudio.activate(); setPanel(panelVisibility(openPanel === "pause" ? "closed" : openPanel, "settings")); });
+creditsButton.addEventListener("click", () => { void raceAudio.activate(); setPanel(panelVisibility(openPanel === "pause" ? "closed" : openPanel, "credits")); });
 muteControl.addEventListener("change", updateAudioSettings);
 volumeControl.addEventListener("input", updateAudioSettings);
 for (const button of [soloButton, cupButton, createButton, joinButton, startButton]) button.addEventListener("click", () => { void raceAudio.activate(); });
@@ -432,7 +586,13 @@ function connect(): void {
   connection.addEventListener("open", () => {
     const roomCode = readSession(LAST_ROOM_KEY);
     const token = roomCode === null ? null : readSession(`${TOKEN_KEY_PREFIX}${roomCode}`);
-    if (roomCode !== null && token !== null) {
+    if (pendingAutoSoloStart) {
+      pendingAutoSoloStart = false;
+      reconnecting = false;
+      updateSetupControls();
+      connectionMessage.hidden = true;
+      sendSetup("create_solo_race");
+    } else if (roomCode !== null && token !== null) {
       reconnecting = true;
       showConnectionMessage("Restoring Room connection…");
       send({ type: "reconnect", roomCode, reconnectToken: token });
@@ -514,8 +674,23 @@ function receiveServerMessage(message: ServerMessage): void {
     if (snapshots?.current.raceId !== message.raceId) return;
     for (const identified of message.events) {
       const event = identified.event;
-      if (event.type === "slingshot_activated" && event.carId === identity.localPlayerId) raceTelemetry.slingshots += 1;
+      if ((event.type === "slingshot_activated" || event.type === "stunt_bonus") && event.carId === identity.localPlayerId) raceTelemetry.slingshots += 1;
       if (event.type === "apex_exit" && event.carId === identity.localPlayerId) raceTelemetry.apexes += 1;
+      if (event.type === "crash") pendingCrashVisuals.push({ carId: event.carId, cause: event.cause, tick: event.tick });
+      if (event.type === "zap_fired") pendingZapBolts.push({ fromId: event.carId, toId: event.targetCarId });
+      if (event.type === "stunt_bonus" && event.carId === identity.localPlayerId) {
+        raceCallout.textContent = event.kind === "loop"
+          ? "360° LOOP!"
+          : event.kind === "corkscrew"
+            ? "360° CORKSCREW!"
+            : "CHASM JUMP!";
+        raceCallout.dataset.detail = "+22% VOLT & OVERDRIVE";
+        raceCallout.dataset.kind = "stunt";
+        raceCallout.classList.remove("callout-enter");
+        void raceCallout.offsetWidth;
+        raceCallout.classList.add("callout-enter");
+        calloutUntil = performance.now() + 1100;
+      }
       if ((event.type !== "checkpoint" && event.type !== "lap") || event.carId !== identity.localPlayerId || sectorEvents.has(identified.id)) continue;
       sectorEvents.add(identified.id);
       const duration = event.timeSeconds - lastSectorAt;
@@ -538,8 +713,14 @@ function receiveServerMessage(message: ServerMessage): void {
       });
       if (concernsLocal) {
         if (!document.hidden) raceAudio.play(item.audio);
-        eventMessage.textContent = item.announcement;
-        eventMessageUntil = performance.now() + 2400;
+        const arcadeToast = formatArcadeEventToast(item);
+        // One clear message per event: lane-lock already has its dedicated bottom-left alert badge!
+        const skipDuplicateLock = item.audio === "lane-locked";
+        if (arcadeToast !== null && !skipDuplicateLock
+          && (cornerRadar.hidden || cornerRadar.dataset.alert !== "stunt" || item.audio === "crash")) {
+          eventMessage.textContent = arcadeToast;
+          eventMessageUntil = performance.now() + 2100;
+        }
       }
     }
     return;
@@ -604,7 +785,7 @@ function sendInput(laneChange?: LaneChangeDirection, useBoost?: true, item?: "us
   });
   const car = localCar();
   if (!inCountdown && laneChange !== undefined && predictedLaneChange === undefined
-    && car?.laneTransition === null && (car.jumpTicks ?? 0) === 0 && (car.laneLockTicks ?? 0) === 0) {
+    && car?.laneTransition === null && (car.jumpTicks ?? 0) === 0 && (car.gapAirTicks ?? 0) === 0 && (car.laneLockTicks ?? 0) === 0) {
     predictedLaneChange = laneChange;
     predictedLaneSequence = sent;
     predictedLaneAt = performance.now();
@@ -654,18 +835,26 @@ function receiveSnapshot(message: ServerSnapshotMessage): void {
       audio: localCarState!.result === "finished" ? "finish" : "crash", effect: "banner", cameraImpulse: 0, sourceId: localCarState!.id,
     });
   }
+  // Track pre-crash racing speed for realistic ballistic wreck launch velocities!
+  for (const c of message.state.race?.cars ?? []) {
+    if (c.result === "racing" && c.crashRecoveryTicksRemaining === 0 && c.speed > 0.5) {
+      lastRacingSpeed.set(c.id, c.speed);
+    }
+  }
   if (message.raceId !== previous?.raceId) {
+    lastRacingSpeed.clear();
+    lastLocalStuntId = null;
     runSamples = []; sectorTimes = []; lastSectorAt = 0; sectorEvents.clear();
     raceTelemetry = { topSpeedKmh: 0, slingshots: 0, apexes: 0, bestSector: Infinity };
     localLaunchRev = 0;
     eventMessage.textContent = ""; feedbackQueue.length = 0;
-    sectorValue.textContent = "Sector times appear at checkpoints";
+    sectorValue.textContent = "";
     sectorValue.dataset.delta = "";
     ghostRun = localCarState === undefined || message.state.race === null || message.state.configuration.rules !== "trial" ? null
       : readGhost({ getItem: readLocal, setItem: writeLocal }, recordKey(message, localCarState), message.state.race.track.length);
   }
   if (localCarState !== undefined && message.state.race !== null && message.state.phase === "racing" && localCarState.result === "racing") {
-    const kmh = Math.round(localCarState.speed * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress);
+    const kmh = Math.round(localCarState.speed * SCALE_KMH_FACTOR);
     if (kmh > raceTelemetry.topSpeedKmh) raceTelemetry.topSpeedKmh = kmh;
     const seconds = message.state.race.tick * TICK_SECONDS;
     if (runSamples.length === 0 || seconds - runSamples[runSamples.length - 1]![0] >= 0.1) {
@@ -682,16 +871,52 @@ function receiveSnapshot(message: ServerSnapshotMessage): void {
         version: 1, seconds: localCarState.finishedAtSeconds,
         length: message.state.race.track.length, samples: [...runSamples, [localCarState.finishedAtSeconds, localCarState.completedLaps * message.state.race.track.length, localCarState.lane]], sectors: sectorTimes,
       });
+      const tid = message.state.race.track.id;
+      if (isPlayableTrackId(tid)) {
+        const volt = message.state.configuration.voltage ?? 6;
+        const medal = medalForTime(localCarState.finishedAtSeconds, timeTrialPars(tid, message.state.configuration.laps, volt));
+        if (medal !== null) {
+          recordTimeTrialMedal(
+            localStorage,
+            tid,
+            volt,
+            medal,
+            message.state.configuration.laps,
+            message.state.race.track.version ?? "2.0.0",
+            message.state.configuration.assist !== false,
+          );
+          unlockBanner.textContent = `🏅 ${medal.toUpperCase()} MEDAL EARNED ON ${PLAYABLE_TRACKS.find((t) => t.id === tid)?.name.toUpperCase()} (${volt}V)!`;
+          unlockBanner.hidden = false;
+          raceAudio.playUnlockFanfare();
+          buildGarage();
+        }
+      }
     }
-    if (cup !== null && !cup.completed.includes(message.raceId) && message.state.race !== null) {
-      cup.completed.push(message.raceId);
+    if (activeCup !== null && message.state.race !== null) {
       const places = raceStandings(message.state.race.track, message.state.race.cars);
-      const scores = scoreCupRound(places.map((place) => ({
-        id: place.carId === message.localPlayerId ? "You" : message.state.configuredBots.find((bot) => bot.id === place.carId)?.name ?? "Racer",
-        finished: message.state.race!.cars.find((car) => car.id === place.carId)!.result === "finished",
-      })));
-      for (const [name, points] of Object.entries(scores)) cup.scores[name] = (cup.scores[name] ?? 0) + points;
-      if (cup.completed.length === 3 && (cup.scores.You ?? 0) > Math.max(0, ...Object.entries(cup.scores).filter(([name]) => name !== "You").map(([, score]) => score))) writeLocal("slots:dining-cup-winner", "1");
+      const scores = scoreCupRound(places.map((place) => {
+        const botIdx = message.state.configuredBots.findIndex((b) => b.id === place.carId);
+        return {
+          id: place.carId === message.localPlayerId ? "You" : (botIdx >= 0 ? RIVAL_CALLSIGNS[botIdx % RIVAL_CALLSIGNS.length]! : "Racer"),
+          finished: message.state.race!.cars.find((car) => car.id === place.carId)!.result === "finished",
+        };
+      }));
+      if (recordCupRoundResult(activeCup, message.raceId, scores)) {
+        saveActiveChampionship(localStorage, activeCup);
+        if (isChampionshipFinished(activeCup)) {
+          const board = championshipStandings(activeCup);
+          if (board[0]?.name === "You") {
+            const reward = recordTierVictory(localStorage, activeCup.tier.id);
+            writeLocal("slots:dining-cup-winner", "1");
+            unlockBanner.textContent = `🏆 ${activeCup.tier.name.toUpperCase()} CHAMPION! ${reward.rewardTitle}`;
+            unlockBanner.hidden = false;
+            raceAudio.playUnlockFanfare();
+          }
+          buildGarage();
+        } else {
+          refreshCareerUi();
+        }
+      }
     }
   }
   if (previous !== undefined && (previous.connectionGeneration !== message.connectionGeneration
@@ -731,7 +956,8 @@ interface CircuitStage {
   readonly pickups: Map<string, PickupView>;
   readonly strips: ReturnType<typeof buildTrackStrips>;
   readonly vfx: ReturnType<typeof createRaceVfx>;
-  readonly effects: PooledEffect[];
+  readonly wrecks: CrashWreckManager;
+  readonly heroLight: THREE.PointLight;
   readonly cars: Map<string, THREE.Group>;
   readonly hazards: Map<string, THREE.Group>;
   readonly drawMap: ReturnType<typeof createRaceMap>;
@@ -771,6 +997,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     const strips = buildTrackStrips(DEFAULT_TRACK);
     scene.add(strips.group);
     scene.add(buildTrackCornerMarkers(DEFAULT_TRACK));
+    const heroLight = new THREE.PointLight(0x70e2ff, 0, 16, 1.8);
+    scene.add(heroLight);
     return {
       id: "dining-table-run",
       track: DEFAULT_TRACK,
@@ -780,7 +1008,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
       pickups,
       strips,
       vfx: createRaceVfx(scene),
-      effects: createEffectPool(scene, 14),
+      wrecks: new CrashWreckManager(),
+      heroLight,
       cars: new Map(),
       hazards: new Map(),
       drawMap: createRaceMap(minimapCanvas, DEFAULT_TRACK),
@@ -790,29 +1019,35 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     };
   }
 
-  function createWorkshopStage(): CircuitStage {
+  function createProceduralStage(
+    id: PlayableTrackId,
+    track: Track,
+    buildRoom: (s: THREE.Scene) => SceneAtmosphereController,
+  ): CircuitStage {
     const scene = new THREE.Scene();
-    buildWorkshop(scene);
-    const trackView = buildTrackView(WORKSHOP_TRACK);
+    const atmosphere = buildRoom(scene);
+    const trackView = buildTrackView(track);
     scene.add(trackView.group);
-    const atmosphere = enhanceWorkshopScene(scene, renderer, activeMood);
-    const pickups = addTrackContent(scene, WORKSHOP_TRACK);
-    const strips = buildTrackStrips(WORKSHOP_TRACK);
+    const pickups = addTrackContent(scene, track);
+    const strips = buildTrackStrips(track);
     scene.add(strips.group);
-    scene.add(buildTrackCornerMarkers(WORKSHOP_TRACK));
+    scene.add(buildTrackCornerMarkers(track));
+    const heroLight = new THREE.PointLight(0x70e2ff, 0, 16, 1.8);
+    scene.add(heroLight);
     return {
-      id: "workshop-bench",
-      track: WORKSHOP_TRACK,
+      id,
+      track,
       scene,
       atmosphere,
       startLights: trackView.startLights,
       pickups,
       strips,
       vfx: createRaceVfx(scene),
-      effects: createEffectPool(scene, 14),
+      wrecks: new CrashWreckManager(),
+      heroLight,
       cars: new Map(),
       hazards: new Map(),
-      drawMap: createRaceMap(minimapCanvas, WORKSHOP_TRACK),
+      drawMap: createRaceMap(minimapCanvas, track),
       previewCar: null,
       ghostCar: null,
       ghostAssetId: "",
@@ -820,10 +1055,19 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
   }
 
   const stages = new Map<PlayableTrackId, CircuitStage>();
+  stages.set("dining-loop-gp", createProceduralStage("dining-loop-gp", DINING_LOOP_TRACK, (s) => buildDiningLoopRoom(s, renderer, activeMood)));
+  stages.set("bedroom-stunt-run", createProceduralStage("bedroom-stunt-run", BEDROOM_STUNT_TRACK, (s) => buildBedroomRoom(s, renderer, activeMood)));
+  stages.set("kitchen-counter-blitz", createProceduralStage("kitchen-counter-blitz", KITCHEN_BLITZ_TRACK, (s) => buildKitchenRoom(s, renderer, activeMood)));
+  stages.set("living-room-gp", createProceduralStage("living-room-gp", LIVING_ROOM_TRACK, (s) => buildLivingRoom(s, renderer, activeMood)));
+  stages.set("roof-garden-dusk", createProceduralStage("roof-garden-dusk", ROOF_GARDEN_TRACK, (s) => buildRoofGardenRoom(s, renderer, activeMood)));
   stages.set("dining-table-run", createDiningStage());
-  stages.set("workshop-bench", createWorkshopStage());
+  stages.set("workshop-bench", createProceduralStage("workshop-bench", WORKSHOP_TRACK, (s) => {
+    buildWorkshop(s);
+    return enhanceWorkshopScene(s, renderer, activeMood);
+  }));
 
-  let stage = stages.get(selectedTrackId) ?? stages.get("dining-table-run")!;
+  let stage = stages.get(selectedTrackId) ?? stages.get("dining-loop-gp")!;
+  const cameraRig = new RaceCameraRig();
 
   const renderTarget = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
   const composer = new EffectComposer(renderer, renderTarget);
@@ -864,20 +1108,22 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     }
     const asset = RACING_CAR_ASSETS.find((candidate) => candidate.id === selectedCarAssetId)!;
     targetStage.previewCar = buildEnhancedCar(asset, carModels.get(asset.id)!);
-    placeOnSurface(targetStage.previewCar, sampleTrackPose(targetStage.track, 0, 1), PROVISIONAL_PRESENTATION.trackSurfaceY);
-    updatePreviewCarLighting(targetStage.previewCar, targetStage.atmosphere.headlightStrength());
+    // Position preview car cleanly past start/finish gantry at progress 14 so no gantry pillar cuts the hero shot!
+    placeOnSurface(targetStage.previewCar, sampleTrackPose(targetStage.track, 14, 1), PROVISIONAL_PRESENTATION.trackSurfaceY);
+    updatePreviewCarLighting(targetStage.previewCar, targetStage.atmosphere.headlightStrength() * 0.45);
     targetStage.scene.add(targetStage.previewCar);
   }
   for (const s of stages.values()) syncPreviewCar(s);
 
   onTrackChange = (id) => {
+    raceAudio.setTrackTheme(id);
     const next = stages.get(id);
     if (next === undefined || next === stage) return;
     stage = next;
     renderPass.scene = stage.scene;
     bloom.strength = stage.atmosphere.bloomStrength();
     bloom.threshold = stage.atmosphere.bloomThreshold();
-    cameraPose = null;
+    cameraRig.reset();
     if (snapshots === null) syncPreviewCar(stage);
   };
 
@@ -901,14 +1147,10 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
 
   const presentationPoses = new Map<string, TrackPose>();
   const carColorMap = new Map<string, string>();
-  let cameraPose: CameraPose | null = null;
   let followedCameraCarId: string | null = null;
   let previousFrameAt = performance.now();
   let cameraImpulse = 0;
-  let smoothBankRoll = 0;
-  let smoothBoostPullback = 0;
   let cinematicSeconds = 0;
-  let victoryOrbitSeconds = 0;
 
   const driveKey = (code: string, down: boolean, repeat = false): void => {
     if (["KeyW", "ArrowUp", "KeyS", "ArrowDown"].includes(code)) {
@@ -931,12 +1173,35 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     else if (code === "KeyQ") sendInput(undefined, undefined, "useShield");
     else if (code === "KeyE") sendInput(undefined, undefined, "useMine");
     else if (code === "KeyF") sendInput(undefined, undefined, "barge");
-    else { const lane = laneIntentForKey(code, false); if (lane !== undefined) sendInput(lane); }
+    else {
+      const lane = laneIntentForKey(code, false);
+      if (lane !== undefined) {
+        // GrooveRider intuitive barge: tapping into a wheel-to-wheel adjacent rival slams a Side-Barge!
+        const me = localCar();
+        const race = snapshots?.current.state.race;
+        const targetLane = me === undefined ? -1 : me.lane + lane;
+        const rivalAtTarget = me !== undefined && race !== null && race !== undefined
+          && (me.bargeCooldown ?? 0) === 0 && (me.jumpTicks ?? 0) === 0
+          && race.cars.some((other) => other.id !== me.id && other.result === "racing" && !other.ghost
+            && other.crashRecoveryTicksRemaining === 0 && (other.jumpTicks ?? 0) === 0
+            && other.lane === targetLane
+            && Math.min(
+              ((other.progress - me.progress) % race.track.length + race.track.length) % race.track.length,
+              ((me.progress - other.progress) % race.track.length + race.track.length) % race.track.length,
+            ) <= PROVISIONAL_GROOVERIDER.sideBargeRangeProgress);
+        if (rivalAtTarget) sendInput(undefined, undefined, "barge");
+        else sendInput(lane);
+      }
+    }
   };
 
   const drivingKeys = ["KeyW", "ArrowUp", "KeyS", "ArrowDown", "KeyA", "ArrowLeft", "KeyD", "ArrowRight", "Space", "ShiftLeft", "ShiftRight", "KeyJ", "KeyX", "KeyQ", "KeyE", "KeyF"];
   window.addEventListener("keydown", (event) => {
-    if (event.code === "Escape" && openPanel !== "closed") { event.preventDefault(); setPanel("closed"); return; }
+    if (event.code === "Escape") {
+      if (openPanel !== "closed") { event.preventDefault(); setPanel("closed"); return; }
+      const phase = document.body.dataset.phase ?? "";
+      if (phase === "racing" || phase === "countdown") { event.preventDefault(); setPanel("pause"); return; }
+    }
     if (event.code === "KeyC" && openPanel === "closed" && !event.repeat && !isEditingControl(event.target instanceof HTMLElement ? event.target : null)) {
       cycleCamera(); return;
     }
@@ -1000,12 +1265,38 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
       }
 
       const elapsed = (performance.now() - snapshotReceivedAt) / 1_000;
-      const presentedTick = THREE.MathUtils.lerp(pair.previous?.state.race?.tick ?? race.tick, race.tick, snapshotAlpha(elapsed));
       presentationPoses.clear();
       carColorMap.clear();
       const activeIds = new Set<string>();
       const baseHeadlights = stage.atmosphere.headlightStrength();
 
+      // Trigger ballistic off-rail wrecks (using pre-crash racing velocity + bounded room furniture) and 3D Rail Zap bolts
+      while (pendingCrashVisuals.length > 0) {
+        const crash = pendingCrashVisuals.shift()!;
+        const crashedState = race.cars.find((c) => c.id === crash.carId);
+        const crashPose = crashedState !== undefined
+          ? sampleTrackPose(race.track, crashedState.progress, crashedState.lane)
+          : undefined;
+        if (crashPose !== undefined) {
+          stage.wrecks.trigger(
+            crash.carId,
+            crash.cause,
+            crashPose,
+            lastRacingSpeed.get(crash.carId) ?? Math.max(12, crashedState?.speed ?? 12),
+            cinematicSeconds,
+            crash.tick * 97 + crash.carId.length * 31,
+            stage.id,
+          );
+          stage.vfx.wreckSparks(surfaceOffset(crashPose, 0.35), true, reducedMotion.matches);
+          if (crash.carId === pair.current.localPlayerId && !document.hidden) raceAudio.playWreckBounce();
+        }
+      }
+      while (pendingZapBolts.length > 0) {
+        const bolt = pendingZapBolts.shift()!;
+        stage.vfx.fireZapBolt(bolt.fromId, bolt.toId, reducedMotion.matches);
+      }
+
+      const followTargetId = selectCameraCarId(race.cars, pair.current.localPlayerId);
       for (let index = 0; index < race.cars.length; index += 1) {
         const carState = race.cars[index]!;
         activeIds.add(carState.id);
@@ -1029,22 +1320,64 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         if (pose !== null) {
           presentationPoses.set(carState.id, pose);
           car.visible = true;
-          const spinning = !reducedMotion.matches && carState.crashRecoveryTicksRemaining > 0;
-          const returning = !reducedMotion.matches && carState.laneTransition?.phase === "returning";
-          placeOnSurface(
-            car,
-            pose,
-            PROVISIONAL_PRESENTATION.trackSurfaceY,
-            spinning ? (presentedTick % 12) * Math.PI / 6 : 0,
-            returning ? (carState.laneTransition!.to - carState.laneTransition!.from) * 0.14 : 0,
-          );
+          let wrecking = false;
+          let chasmLift = 0;
+          let chasmFrac = 0.5;
+
+          if (carState.crashRecoveryTicksRemaining > 0 && stage.wrecks.has(carState.id)) {
+            const wreckRes = stage.wrecks.apply(
+              carState.id,
+              car,
+              pose,
+              carState.crashRecoveryTicksRemaining,
+              frameSeconds,
+              reducedMotion.matches,
+            );
+            wrecking = !wreckRes.reentering;
+            if (wreckRes.justBounced) {
+              stage.vfx.wreckSparks(car.position, true, reducedMotion.matches);
+              if (carState.id === pair.current.localPlayerId) {
+                if (!document.hidden) raceAudio.playWreckBounce();
+                cameraImpulse = Math.max(cameraImpulse, 0.34);
+              }
+            } else if (wrecking && !reducedMotion.matches && Math.random() < frameSeconds * 16) {
+              stage.vfx.wreckSparks(car.position, false, false);
+            }
+            if (wreckRes.reentering && carState.crashRecoveryTicksRemaining === 8 && carState.id === pair.current.localPlayerId && !document.hidden) {
+              raceAudio.playReslotSnap();
+            }
+          } else {
+            if (carState.crashRecoveryTicksRemaining === 0 && stage.wrecks.has(carState.id)) {
+              stage.wrecks.clear(carState.id);
+            }
+            const returning = !reducedMotion.matches && carState.laneTransition?.phase === "returning";
+            placeOnSurface(
+              car,
+              pose,
+              PROVISIONAL_PRESENTATION.trackSurfaceY,
+              0,
+              returning ? (carState.laneTransition!.to - carState.laneTransition!.from) * 0.14 : 0,
+            );
+            if (carState.result === "racing" && carState.crashRecoveryTicksRemaining === 0) {
+              const gapInfo = stuntAt(race.track, carState.progress, "gap");
+              if (gapInfo !== null) {
+                const launchScale = THREE.MathUtils.clamp(
+                  (carState.gapLaunchSpeed ?? carState.speed) / Math.max(1, carState.profile.topSpeedPerSecond),
+                  0.8,
+                  1.14,
+                );
+                chasmFrac = gapInfo.fraction;
+                chasmLift = Math.min(1.9, Math.sin(gapInfo.fraction * Math.PI) * (gapInfo.stunt.peakLift ?? 1.65) * launchScale);
+              }
+            }
+          }
+
           const previousSpeed = pair.previous?.state.race?.cars.find((previous) => previous.id === carState.id)?.speed ?? carState.speed;
           const braking = carState.speed < previousSpeed - 0.015;
-          // Boost headlights slightly while under the dining table tunnel
-          const inTableTunnel = stage.id === "dining-table-run" && pose.z > 6 && pose.z < 34 && Math.abs(pose.x) < 28;
+          const inTableTunnel = (stage.id === "dining-table-run" && pose.z > 6 && pose.z < 34 && Math.abs(pose.x) < 28)
+            || pose.stuntKind === "loop" || pose.stuntKind === "corkscrew";
           const headlightStrength = Math.min(1, baseHeadlights + (inTableTunnel ? 0.35 : 0));
 
-          const followTargetId = selectCameraCarId(race.cars, pair.current.localPlayerId);
           updateEnhancedCar(car, carState, {
             braking,
             previousSpeed,
@@ -1053,9 +1386,13 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
             reducedMotion: reducedMotion.matches,
             headlightStrength,
             hideCloseEffects: cameraMode === 2 && carState.id === followTargetId,
+            wrecking,
+            chasmLift,
+            chasmFrac,
+            showPlayerBeacon: cameraRig.isStuntCameraActive() && carState.id === pair.current.localPlayerId,
           });
           stage.vfx.car(car, carState, frameSeconds, reducedMotion.matches, braking);
-          if (!reducedMotion.matches) spinWheels(car, carState.speed, frameSeconds);
+          if (!reducedMotion.matches && !wrecking) spinWheels(car, carState.speed, frameSeconds);
         }
       }
       for (const [id, car] of stage.cars) {
@@ -1063,11 +1400,21 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         stage.scene.remove(car);
         disposeCarMaterials(car);
         stage.cars.delete(id);
+        stage.wrecks.clear(id);
       }
       stage.vfx.pruneCars(activeIds);
+      stage.vfx.updateZapBolts(stage.cars, frameSeconds, cinematicSeconds);
 
       const localCarState = race.cars.find((candidate) => candidate.id === pair.current.localPlayerId);
       stage.vfx.slipstream(localCarState, race.cars, stage.cars, race.track.length, cinematicSeconds, reducedMotion.matches);
+      if (localCarState !== undefined && pair.current.state.phase === "racing" && localCarState.result === "racing" && localCarState.crashRecoveryTicksRemaining === 0) {
+        const enteredStunt = stuntAt(race.track, localCarState.progress);
+        const curStuntId = enteredStunt?.stunt.id ?? null;
+        if (curStuntId !== null && curStuntId !== lastLocalStuntId && !document.hidden) {
+          raceAudio.playStuntWhoosh(enteredStunt!.stunt.kind);
+        }
+        lastLocalStuntId = curStuntId;
+      }
 
       const ghostPose = ghostRun === null || pair.current.state.configuration.rules !== "trial" || pair.current.state.phase !== "racing" ? null
         : sampleGhost(ghostRun, ((pair.previous?.state.race?.tick ?? race.tick)
@@ -1101,140 +1448,101 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         const feedback = feedbackQueue.shift()!;
         const source = feedback.sourceId === null ? undefined : stage.cars.get(feedback.sourceId) ?? stage.hazards.get(feedback.sourceId);
         const localSource = stage.cars.get(pair.current.localPlayerId) ?? stage.cars.values().next().value;
-        triggerEffect(stage.effects, source ?? localSource, feedback, reducedMotion.matches);
         if (source ?? localSource) stage.vfx.burst((source ?? localSource)!, feedback.effect, reducedMotion.matches);
         cameraImpulse = Math.max(cameraImpulse, feedback.cameraImpulse);
       }
-      updateEffects(stage.effects, reducedMotion.matches, frameSeconds);
       stage.drawMap(race.cars, pair.current.localPlayerId, presentationPoses, {
         pickups: race.powerUpOpportunities,
         hazards: race.hazards,
         carColors: carColorMap,
       });
 
-      const followId = selectCameraCarId(race.cars, pair.current.localPlayerId);
+      const followId = followTargetId;
       if (followId !== followedCameraCarId) {
         followedCameraCarId = followId;
-        cameraPose = null;
+        cameraRig.reset();
       }
       const followedPose = followId === null ? undefined : presentationPoses.get(followId);
       const followedCar = followId === null ? undefined : race.cars.find((state) => state.id === followId);
       if (followedPose !== undefined) {
-        camera.clearViewOffset();
         const isResults = pair.current.state.phase === "results";
         const boosting = (followedCar?.boostTicksRemaining ?? 0) > 0;
         const slingshotting = (followedCar?.slingshotTicks ?? 0) > 0;
         const apexSurging = (followedCar?.apexTicks ?? 0) > 0;
-        const surging = slingshotting || apexSurging;
+        const inInvertedStunt = followedPose.stuntKind === "loop" || followedPose.stuntKind === "corkscrew";
+        const topRatio = (followedCar?.speed ?? 0) / Math.max(1, followedCar?.profile.topSpeedPerSecond ?? 18);
 
-        if (isResults && !reducedMotion.matches) {
-          victoryOrbitSeconds += frameSeconds;
-          const orbitAngle = followedPose.heading + 0.5 + victoryOrbitSeconds * 0.42;
-          camera.up.set(0, 1, 0);
-          camera.fov = THREE.MathUtils.lerp(camera.fov, 48, 1 - Math.exp(-5 * frameSeconds));
-          camera.updateProjectionMatrix();
-          camera.position.set(
-            followedPose.x + Math.sin(orbitAngle) * 6.8,
-            followedPose.y + 2.5,
-            followedPose.z + Math.cos(orbitAngle) * 6.8,
-          );
-          camera.lookAt(followedPose.x, followedPose.y + 0.45, followedPose.z);
-          speedLines.render(0, "#70e2e6", cinematicSeconds, frameSeconds, reducedMotion.matches);
+        // Dynamic under-car hero point light illuminates rails, loop arches & tabletop props
+        const heroPos = surfaceOffset(followedPose, 1.15);
+        stage.heroLight.position.copy(heroPos);
+        if (boosting) {
+          stage.heroLight.color.setHex(0x56ebff);
+          stage.heroLight.intensity = 4.2;
+        } else if (inInvertedStunt || apexSurging || (followedCar?.voltCharge ?? 0) >= PROVISIONAL_GROOVERIDER.voltMax) {
+          stage.heroLight.color.setHex(0xffd24c);
+          stage.heroLight.intensity = 3.2;
+        } else if ((followedCar?.laneLockTicks ?? 0) > 0 || (followedCar?.zapIncomingTicks ?? 0) > 0) {
+          stage.heroLight.color.setHex(0xc882ff);
+          stage.heroLight.intensity = 3.4;
+        } else if (slingshotting) {
+          stage.heroLight.color.setHex(0x52f7cb);
+          stage.heroLight.intensity = 3.0;
         } else {
-          victoryOrbitSeconds = 0;
-          cameraPose = chaseCameraPose(followedPose, cameraPose, frameSeconds, cameraImpulse, reducedMotion.matches);
-          const baseFov = cameraMode === 1 ? 66 : cameraMode === 2 ? 73 : cameraMode === 3 ? 52 : speedCameraFov(
-            followedCar?.speed ?? 0,
-            followedCar?.profile.topSpeedPerSecond ?? 1,
-            reducedMotion.matches,
-          );
-          const surgeFovBonus = reducedMotion.matches ? 0 : (boosting ? 4.5 : slingshotting ? 3.5 : apexSurging ? 2.2 : 0);
-          const targetFov = baseFov + (cameraMode === 3 ? 0 : surgeFovBonus);
-          if (Math.abs(camera.fov - targetFov) > 0.01) {
-            camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-8 * frameSeconds));
-            camera.updateProjectionMatrix();
-          }
-          const shake = reducedMotion.matches
-            ? 0
-            : (Math.max(0, camera.fov - PROVISIONAL_PRESENTATION.cameraFovAtRest)
-              / (PROVISIONAL_PRESENTATION.cameraFovAtBoost - PROVISIONAL_PRESENTATION.cameraFovAtRest))
-              * PROVISIONAL_PRESENTATION.cameraShake
-              + cameraImpulse * 0.25;
-
-          const followedMotion = followId === null ? null : snapshotCarMotion(pair, followId, snapshotAlpha(elapsed));
-          const ahead = sampleTrackPose(race.track, (followedMotion?.progress ?? followedCar?.progress ?? 0) + 11, followedPose.lanePosition);
-
-          // Subtle dynamic corner banking on Chase / Low Arcade cameras
-          const targetBank = reducedMotion.matches || cameraMode === 3 ? 0 : THREE.MathUtils.clamp(-followedPose.bank * 0.42, -0.1, 0.1);
-          smoothBankRoll = THREE.MathUtils.lerp(smoothBankRoll, targetBank, 1 - Math.exp(-6 * frameSeconds));
-          camera.up.set(Math.sin(smoothBankRoll), Math.cos(smoothBankRoll), 0);
-
-          const targetPullback = reducedMotion.matches ? 0 : boosting ? 0.65 : surging ? 0.35 : 0;
-          smoothBoostPullback = THREE.MathUtils.lerp(smoothBoostPullback, targetPullback, 1 - Math.exp(-7 * frameSeconds));
-
-          if (cameraMode === 1) {
-            // Low Arcade rail-hugger cam
-            const fwdX = Math.sin(followedPose.heading);
-            const fwdZ = Math.cos(followedPose.heading);
-            const dist = 3.85 + smoothBoostPullback * 0.7;
-            const desiredPos = new THREE.Vector3(
-              followedPose.x - fwdX * dist + Math.sin(frameAt / 37) * shake,
-              followedPose.y + 1.55 + Math.sin(frameAt / 29) * shake,
-              followedPose.z - fwdZ * dist + Math.cos(frameAt / 41) * shake,
-            );
-            camera.position.lerp(desiredPos, reducedMotion.matches ? 1 : 1 - Math.exp(-12 * frameSeconds));
-            camera.lookAt(ahead.x, ahead.y + 0.55, ahead.z);
-          } else if (cameraMode === 2) {
-            // Bonnet cam follows jump arc smoothly
-            const jumpTicks = followedCar?.jumpTicks ?? 0;
-            const jumpLift = jumpTicks > 0 ? Math.sin(Math.min(1, Math.max(0, 1 - jumpTicks / 17)) * Math.PI) * 1.38 : 0;
-            camera.position.copy(surfaceOffset(followedPose, 0.86 + jumpLift));
-            camera.position.x += Math.sin(followedPose.heading) * 0.55;
-            camera.position.z += Math.cos(followedPose.heading) * 0.55;
-            camera.lookAt(ahead.x, ahead.y + 0.65, ahead.z);
-          } else if (cameraMode === 3) {
-            // Wide broadcast diorama cam (keeps below table underside while passing through the dining tunnel)
-            const amount = reducedMotion.matches ? 1 : 1 - Math.exp(-5 * frameSeconds);
-            const underTable = stage.id === "dining-table-run" && followedPose.z > 4 && followedPose.z < 36 && Math.abs(followedPose.x) < 30;
-            const wideHeight = underTable ? 4.4 : 8.2;
-            const wideBack = underTable ? 7.4 : 11;
-            camera.position.lerp(new THREE.Vector3(
-              followedPose.x - Math.sin(followedPose.heading) * wideBack,
-              followedPose.y + wideHeight,
-              followedPose.z - Math.cos(followedPose.heading) * wideBack), amount);
-            camera.lookAt(followedPose.x + Math.sin(followedPose.heading) * 4, followedPose.y + 0.35, followedPose.z + Math.cos(followedPose.heading) * 4);
-          } else {
-            // Enhanced Chase cam
-            const fwdX = Math.sin(followedPose.heading);
-            const fwdZ = Math.cos(followedPose.heading);
-            camera.position.set(
-              cameraPose.x - fwdX * smoothBoostPullback + Math.sin(frameAt / 41) * shake,
-              cameraPose.y + Math.sin(frameAt / 29) * shake,
-              cameraPose.z - fwdZ * smoothBoostPullback + Math.sin(frameAt / 37) * shake,
-            );
-            camera.lookAt(
-              THREE.MathUtils.lerp(cameraPose.targetX, ahead.x, 0.65),
-              THREE.MathUtils.lerp(cameraPose.targetY, ahead.y + 0.55, 0.65),
-              THREE.MathUtils.lerp(cameraPose.targetZ, ahead.z, 0.65),
-            );
-          }
-
-          // Screen-space radial speed lines
-          const topRatio = (followedCar?.speed ?? 0) / Math.max(1, followedCar?.profile.topSpeedPerSecond ?? 18);
-          const lineIntensity = pair.current.state.phase !== "racing" || followedCar?.crashRecoveryTicksRemaining
-            ? 0
-            : boosting ? 0.92 : slingshotting ? 0.68 : apexSurging ? 0.52 : Math.max(0, (topRatio - 0.92) * 2.4);
-          const lineColor = boosting ? "#78eeff" : slingshotting ? "#56f5cb" : apexSurging ? "#ffd666" : "#fff1d4";
-          speedLines.render(lineIntensity, lineColor, cinematicSeconds, frameSeconds, reducedMotion.matches);
+          stage.heroLight.color.setHex(0xffe2ab);
+          stage.heroLight.intensity = activeMood === "night" ? 2.8 : 0.7;
         }
 
-        const isRevving = pair.current.state.phase === "countdown" && isRevvingCountdown();
+        const followedMotion = followId === null ? null : snapshotCarMotion(pair, followId, snapshotAlpha(elapsed));
+        const aheadPose = sampleTrackPose(race.track, (followedMotion?.progress ?? followedCar?.progress ?? 0) + 10.5, followedPose.lanePosition);
+        const carWorldPos = followId === null ? null : (stage.cars.get(followId)?.position ?? null);
+        const wreckPos = followId !== null && (followedCar?.crashRecoveryTicksRemaining ?? 0) > 0
+          ? stage.wrecks.getPosition(followId)
+          : null;
+
+        cameraRig.updateRaceCamera({
+          camera,
+          scene: stage.scene,
+          track: race.track,
+          stageId: stage.id,
+          followedPose,
+          followedCar,
+          carWorldPos,
+          wreckPos,
+          aheadPose,
+          cameraMode,
+          isResults,
+          frameSeconds,
+          frameAt,
+          cameraImpulse,
+          reducedMotion: reducedMotion.matches,
+        });
+
+        // Progressive Burnout/GrooveRider peripheral speed lines (suppressed during fixed broadside stunt panoramas!)
+        const isPaused = pair.current.state.paused === true;
+        const lineIntensity = isPaused || isResults || pair.current.state.phase !== "racing"
+          || followedCar?.crashRecoveryTicksRemaining || cameraRig.isStuntCameraActive()
+          ? 0
+          : boosting || inInvertedStunt
+            ? 0.94
+            : slingshotting
+              ? 0.72
+              : apexSurging
+                ? 0.56
+                : Math.max(0, (topRatio - 0.66) * 1.45);
+        const lineColor = boosting ? "#78eeff" : inInvertedStunt ? "#ff8cf2" : slingshotting ? "#56f5cb" : apexSurging ? "#ffd666" : "#fff1d4";
+        speedLines.render(lineIntensity, lineColor, cinematicSeconds, frameSeconds, reducedMotion.matches);
+
+        const isRevving = !isPaused && pair.current.state.phase === "countdown" && isRevvingCountdown();
+        if (!isPaused && pair.current.state.phase === "racing" && followedCar?.id === pair.current.localPlayerId
+          && (followedCar.deslotPressure ?? 0) > 0.06 && !document.hidden) {
+          raceAudio.playGripSqueal(followedCar.deslotPressure / PROVISIONAL_CORNERING.deslotThreshold);
+        }
         raceAudio.updateEngine(
           isRevving ? (followedCar?.profile.topSpeedPerSecond ?? 18) * Math.min(1, localLaunchRev / 22) : (followedCar?.speed ?? 0),
           followedCar?.profile.topSpeedPerSecond ?? 1,
           heldControls.has("KeyS") || heldControls.has("ArrowDown") || gamepadBrake,
           (followedCar?.boostTicksRemaining ?? 0) > 0,
-          !document.hidden && (
+          !document.hidden && !isPaused && (
             (pair.current.state.phase === "racing" && followedCar?.result === "racing" && (followedCar?.crashRecoveryTicksRemaining ?? 0) === 0)
             || isRevving
           ),
@@ -1243,15 +1551,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
       }
       cameraImpulse *= Math.exp(Math.log(0.88) * frameSeconds * 60);
     } else if (stage.previewCar !== null) {
-      camera.up.set(0, 1, 0);
-      const pose = sampleTrackPose(stage.track, 0, 1);
-      const angle = pose.heading + 0.6 + (reducedMotion.matches ? 0 : Math.sin(cinematicSeconds * 0.18) * 0.45);
-      camera.fov = 44;
-      camera.position.set(pose.x + Math.sin(angle) * 5.9, pose.y + 2.25, pose.z + Math.cos(angle) * 5.9);
-      camera.lookAt(pose.x, pose.y + 0.35, pose.z);
-      if (canvas.clientWidth > 760) camera.setViewOffset(canvas.clientWidth, canvas.clientHeight, -canvas.clientWidth * 0.17, 0, canvas.clientWidth, canvas.clientHeight);
-      else camera.clearViewOffset();
-      camera.updateProjectionMatrix();
+      stage.heroLight.intensity = 0;
+      cameraRig.updateGarageCamera(camera, stage.track, canvas.clientWidth, canvas.clientHeight, cinematicSeconds, reducedMotion.matches);
       stage.drawMap([], null, presentationPoses);
       speedLines.render(0, "#70e2e6", cinematicSeconds, frameSeconds, reducedMotion.matches);
       raceAudio.updateEngine(0, 1, false, false, false, false);
@@ -1302,6 +1603,7 @@ function updateUi(): void {
   if (message === undefined) return;
   const state = message.state;
   document.body.dataset.phase = state.phase;
+  document.body.dataset.paused = String(Boolean(state.paused));
   const local = state.players.find((player) => player.id === message.localPlayerId);
   const localCarState = state.race?.cars.find((car) => car.id === message.localPlayerId);
   const surging = (localCarState?.slingshotTicks ?? 0) > 0 || (localCarState?.apexTicks ?? 0) > 0;
@@ -1309,6 +1611,7 @@ function updateUi(): void {
   document.body.dataset.surge = String(surging);
   document.body.dataset.risk = String((localCarState?.deslotPressure ?? 0) > 0);
   document.body.dataset.locked = String((localCarState?.laneLockTicks ?? 0) > 0);
+  document.body.dataset.zapIncoming = String((localCarState?.zapIncomingTicks ?? 0) > 0);
   document.body.style.setProperty("--speed", String(Math.min(1, (localCarState?.speed ?? 0) / ((localCarState?.profile.topSpeedPerSecond ?? 1) * 1.25))));
   updateRaceCallout(state, localCarState);
 
@@ -1323,10 +1626,10 @@ function updateUi(): void {
     if (assetId && standing.carId !== message.localPlayerId) {
       item.style.borderLeftColor = CAR_LIVERY_COLORS[assetId] ?? "#69869a";
     }
-    const name = player?.name ?? state.configuredBots.find((bot) => bot.id === standing.carId)?.name ?? "Racer";
+    const name = player?.name ?? (botIdx >= 0 ? RIVAL_CALLSIGNS[botIdx % RIVAL_CALLSIGNS.length]! : "Racer");
     const place = document.createElement("b"); place.textContent = String(standing.position).padStart(2, "0");
     const label = document.createElement("span"); label.textContent = standing.carId === message.localPlayerId ? "You" : name;
-    const gap = document.createElement("small"); gap.textContent = standing.position === 1 ? "LEADER" : formatGap(standing.gapToLeader, localCarState?.speed ?? 0);
+    const gap = document.createElement("small"); gap.textContent = standing.position === 1 ? "LEAD" : formatGap(standing.gapToLeader, localCarState?.speed ?? 0);
     item.append(place, label, gap); return item;
   }));
 
@@ -1364,14 +1667,26 @@ function updateUi(): void {
   const enoughRacers = state.soloConfiguration === null ? connectedRacers >= 2 : connectedRacers === 1;
   startButton.hidden = !state.canStartRace;
   startButton.disabled = !assetsReady || !state.canStartRace || !enoughRacers;
-  garageButton.hidden = false;
-  garageButton.textContent = state.phase === "racing" || state.phase === "countdown" ? "Leave race" : "Return to garage";
-  rematchButton.textContent = cup !== null && cup.round < 2 ? `Next Cup round · ${[3, 6, 9][cup.round + 1]}V` : "Race again";
-  cupValue.textContent = cup === null ? "" : `Dining Cup · Round ${cup.round + 1} / 3 · ${Object.entries(cup.scores).sort((a, b) => b[1] - a[1]).map(([name, score]) => `${name}: ${score}`).join(" · ")}${cup.completed.length === 3 ? " · Cup complete" : ""}`;
+  const inLiveRace = state.phase === "racing" || state.phase === "countdown";
+  garageButton.hidden = inLiveRace;
+  garageButton.textContent = "Return to garage";
+  rematchButton.textContent = activeCup !== null && activeCup.round < activeCup.tier.tracks.length - 1
+    ? `Next Round (${activeCup.round + 2}/${activeCup.tier.tracks.length}) · ${PLAYABLE_TRACKS.find((t) => t.id === activeCup!.tier.tracks[activeCup!.round + 1])?.name ?? "Next Room"}`
+    : "Race again";
+  cupValue.textContent = activeCup === null
+    ? ""
+    : `${activeCup.tier.name} · Round ${activeCup.round + 1} / ${activeCup.tier.tracks.length} · Retries: ${activeCup.retriesLeft} · ${championshipStandings(activeCup).map((entry) => `${entry.name}: ${entry.points}`).join(" · ")}${isChampionshipFinished(activeCup) ? " · Championship complete" : ""}`;
+  // Allow Retry Round on ALL rounds including the championship finale!
+  const canRetryRound = state.phase === "results" && state.canRematch && activeCup !== null
+    && activeCup.retriesLeft > 0 && activeCup.roundFinished;
+  retryRoundButton.hidden = !canRetryRound;
+  retryRoundButton.disabled = !assetsReady || !canRetryRound;
+  if (canRetryRound) retryRoundButton.textContent = `Retry Round (${activeCup!.retriesLeft} left)`;
   rematchButton.hidden = !state.canRematch;
   rematchButton.disabled = !assetsReady || !state.canRematch;
 
   const isResults = state.phase === "results";
+  if (!isResults) unlockBanner.hidden = true;
   resultList.hidden = !isResults;
   telemetryGrid.hidden = !isResults;
   if (isResults) {
@@ -1385,9 +1700,9 @@ function updateUi(): void {
       : localRank === 1 ? "Victory!" : localRank <= 3 && sortedFinishers.length > 2 ? `Podium · #${localRank}` : "Finish line.";
     resultList.replaceChildren(...sortedFinishers.map((car, idx) => {
       const item = document.createElement("li");
+      const botIdx = state.configuredBots.findIndex((candidate) => candidate.id === car.id);
       const name = state.players.find((candidate) => candidate.id === car.id)?.name
-        ?? state.configuredBots.find((candidate) => candidate.id === car.id)?.name
-        ?? "Racer";
+        ?? (botIdx >= 0 ? RIVAL_CALLSIGNS[botIdx % RIVAL_CALLSIGNS.length]! : "Racer");
       const displayName = car.id === message.localPlayerId ? `${name} (You)` : name;
       const gapText = idx > 0 && winnerTime !== null && car.finishedAtSeconds !== null
         ? ` (+${(car.finishedAtSeconds - winnerTime).toFixed(3)}s)`
@@ -1407,7 +1722,8 @@ function updateUi(): void {
     const best = readBestTime(localStorage, key);
     bestTimeValue.textContent = `Local best: ${best === null ? "—" : `${best.toFixed(3)}s`}`;
   }
-  raceAudio.setMusic(!document.hidden && (state.phase === "countdown" || state.phase === "racing"));
+  raceAudio.setFinalLap(state.phase === "racing" && localCarState !== undefined && localCarState.completedLaps >= laps - 1);
+  raceAudio.setMusic(!document.hidden && state.paused !== true && (state.phase === "countdown" || state.phase === "racing"));
   updateRaceMeters(state, localCarState);
   lapValue.textContent = `${Math.min((localCarState?.completedLaps ?? 0) + 1, laps)} / ${laps}`;
   timeValue.textContent = (localCarState?.finishedAtSeconds ?? (state.race?.tick ?? 0) * TICK_SECONDS).toFixed(3);
@@ -1435,23 +1751,68 @@ function updateUi(): void {
                         : localCarState?.laneTransition?.phase === "returning"
                           ? "Lane change blocked — returning"
                           : localCarState?.ordinaryContact !== null
-                            ? "Ordinary collision — constrained behind Racer"
-                            : "Go! Race in progress"
+                            ? "Wheel-to-wheel contact!"
+                            : ""
             : "Official Results";
   canvas.setAttribute("aria-disabled", String(!assetsReady || !state.canControlRace));
 }
 
+function refreshCareerUi(): void {
+  const career = readCareer(localStorage);
+  const medalCount = Object.keys(career.medals).length;
+  careerStatus.textContent = career.completedTiers.length === 0 && medalCount === 0
+    ? "Trophies: 0 / 3 · Win 3V Rookie Cup to unlock 6V & special editions"
+    : `Trophies: ${career.completedTiers.length} / 3 · Medals: ${medalCount} · Special Unlocks: ${career.unlockedCars.length} / 4`;
+  for (const btn of careerButtons) {
+    const tierId = btn.dataset.tier as ChampionshipTierId | undefined;
+    if (tierId === undefined) continue;
+    const tierMeta = CHAMPIONSHIP_TIERS.find((t) => t.id === tierId);
+    const unlocked = isTierUnlocked(career, tierId);
+    const won = career.completedTiers.includes(tierId);
+    btn.dataset.locked = String(!unlocked);
+    btn.dataset.won = String(won);
+    const shortName = tierMeta?.name.replace(" Championship", " Cup").replace(" Grand Prix", " GP") ?? tierId.toUpperCase();
+    btn.textContent = !unlocked ? `🔒 ${shortName}` : won ? `★ ${shortName}` : shortName;
+    btn.title = unlocked ? "" : `Complete ${tierMeta?.prerequisite?.toUpperCase() ?? "previous"} Cup to unlock`;
+  }
+  const savedCup = readActiveChampionship(localStorage);
+  if (savedCup !== null && !isChampionshipFinished(savedCup)) {
+    const nextRoundNum = Math.min(savedCup.tier.tracks.length, savedCup.round + (savedCup.roundFinished ? 2 : 1));
+    cupResumeButton.hidden = false;
+    cupResumeButton.textContent = `Resume ${savedCup.tier.name} · Rd ${nextRoundNum}/${savedCup.tier.tracks.length}`;
+  } else {
+    cupResumeButton.hidden = true;
+  }
+  if (career.completedTiers.length >= 3) {
+    requiredElement("garage-title", HTMLElement).textContent = "GrooveRider Grand Champion.";
+  } else if (career.completedTiers.length > 0 || readLocal("slots:dining-cup-winner") === "1") {
+    requiredElement("garage-title", HTMLElement).textContent = "Championship winner.";
+  }
+  if (typeof socket !== "undefined") updateSetupControls();
+}
+
 function buildGarage(): void {
-  if (readLocal("slots:dining-cup-winner") === "1") requiredElement("garage-title", HTMLElement).textContent = "Dining Cup champion.";
+  refreshCareerUi();
+  const career = readCareer(localStorage);
+  if (!isCarUnlocked(career, selectedCarAssetId)) {
+    selectedCarAssetId = DEFAULT_CAR_ASSET_ID;
+    writeLocal(CAR_SELECTION_KEY, selectedCarAssetId);
+  }
   carGrid.replaceChildren(...RACING_CAR_ASSETS.map((asset) => {
+    const unlocked = isCarUnlocked(career, asset.id);
+    const req = carUnlockRequirement(asset.id);
     const label = document.createElement("label");
     label.className = "car-choice";
+    label.dataset.locked = String(!unlocked);
+    if (asset.cardTheme !== undefined) label.dataset.theme = asset.cardTheme;
     const radio = document.createElement("input");
     radio.type = "radio";
     radio.name = "car-asset";
     radio.value = asset.id;
-    radio.checked = asset.id === selectedCarAssetId;
+    radio.disabled = !unlocked;
+    radio.checked = unlocked && asset.id === selectedCarAssetId;
     radio.addEventListener("change", () => {
+      if (!unlocked) return;
       selectedCarAssetId = asset.id;
       writeLocal(CAR_SELECTION_KEY, asset.id);
     });
@@ -1463,13 +1824,7 @@ function buildGarage(): void {
     const name = document.createElement("strong");
     name.textContent = asset.displayName;
     const description = document.createElement("span");
-    const handling = [
-      "Balanced acceleration & braking",
-      "Highest top speed · heavy feel",
-      "Fastest accel & lane snaps",
-      "Strongest brakes · crisp GT pace",
-    ][RACING_CAR_ASSETS.indexOf(asset)];
-    description.textContent = `${asset.description} · ${handling}`;
+    description.textContent = asset.description;
 
     const specs = CAR_SPEC_BARS[asset.id] ?? { speed: 75, accel: 75, brakes: 75, agility: 75 };
     const specWrap = document.createElement("div");
@@ -1492,7 +1847,21 @@ function buildGarage(): void {
       specWrap.append(row);
     }
 
-    label.append(radio, image, name, description, specWrap);
+    const extras: HTMLElement[] = [];
+    if (asset.cardBadge !== undefined) {
+      const badge = document.createElement("span");
+      badge.className = "car-badge";
+      badge.textContent = asset.cardBadge;
+      extras.push(badge);
+    }
+    if (!unlocked && req !== null) {
+      const lockTag = document.createElement("span");
+      lockTag.className = "car-lock-tag";
+      lockTag.textContent = `🔒 ${req}`;
+      extras.push(lockTag);
+    }
+
+    label.append(radio, image, ...extras, name, description, specWrap);
     return label;
   }));
 }
@@ -1552,6 +1921,7 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
 
   if (race === null || race === undefined || localCarState === undefined) {
     positionValue.textContent = "—";
+    voltageBadge.textContent = `${state.configuration.voltage ?? 6}V`;
     gapAheadValue.textContent = "—";
     gapBehindValue.textContent = "—";
     boostValue.textContent = `0 / ${PROVISIONAL_POWER_UPS.maximumBoostCharges}`;
@@ -1559,28 +1929,42 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
     effectList.replaceChildren();
     deslotWarning.hidden = true;
     laneLockWarning.hidden = true;
+    zapIncomingWarning.hidden = true;
     voltMeter.hidden = true;
     cornerRadar.hidden = true;
     slingshotMeter.hidden = true;
+    if (speedArcPath !== null) speedArcPath.style.strokeDashoffset = "271";
+    if (voltArcPath !== null) voltArcPath.style.strokeDashoffset = "227";
     return;
   }
 
-  speedValue.textContent = `${Math.round(localCarState.speed * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)}`;
+  voltageBadge.textContent = `${state.configuration.voltage ?? 6}V`;
+  const kmh = Math.round(localCarState.speed * SCALE_KMH_FACTOR);
+  speedValue.textContent = String(kmh);
+  const voltPct = Math.round(localCarState.voltCharge ?? 0);
+  if (speedArcPath !== null) {
+    const speedFrac = Math.min(1, Math.max(0, kmh / 320));
+    speedArcPath.style.strokeDashoffset = (271 * (1 - speedFrac)).toFixed(1);
+  }
+  if (voltArcPath !== null) {
+    const voltFrac = Math.min(1, Math.max(0, voltPct / 100));
+    voltArcPath.style.strokeDashoffset = (227 * (1 - voltFrac)).toFixed(1);
+  }
   const limit = gripLimit(race, localCarState);
-  const activeStrip = (localCarState.jumpTicks ?? 0) > 0
+  const isAirborne = (localCarState.jumpTicks ?? 0) > 0 || (localCarState.gapAirTicks ?? 0) > 0;
+  const activeStrip = isAirborne
     ? null
     : stripAt(race.track, localCarState.progress, [localCarState.lane]);
   gripMeter.value = Math.min(1, localCarState.deslotPressure / PROVISIONAL_CORNERING.deslotThreshold);
-  gripValue.textContent = (localCarState.jumpTicks ?? 0) > 0
-    ? "AIRBORNE · vaulting obstacles & zaps!"
+  gripValue.textContent = isAirborne
+    ? "AIRBORNE · vaulting hazards & zaps!"
     : activeStrip?.kind === "magnet"
-      ? `MAGNET RAIL · +20% corner grip (${Math.round(limit * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)} km/h)`
+      ? (Number.isFinite(limit) ? `MAGNET RAIL · +20% grip (${Math.round(limit * SCALE_KMH_FACTOR)} km/h)` : "MAGNET RAIL · +20% corner grip")
       : activeStrip?.kind === "volt"
         ? "VOLT RAIL · supercharging Rail Zap!"
         : Number.isFinite(limit)
-          ? `${localCarState.speed > limit ? "Fishtailing — lift or brake!" : "Holding apex"} · limit ${Math.round(limit * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)} km/h`
-          : "Straight · hit Cyan Boost / Gold Volt strips";
-  const voltPct = Math.round(localCarState.voltCharge ?? 0);
+          ? `${localCarState.speed > limit ? "Fishtailing — lift!" : "Holding apex"} · ${Math.round(limit * SCALE_KMH_FACTOR)} km/h`
+          : "Full throttle · hit Boost & Volt rails";
   const zapHasTarget = !trial && race.cars.some((other) => {
     if (other.id === localCarState.id || other.result !== "racing" || other.ghost || other.crashRecoveryTicksRemaining > 0) return false;
     const ahead = ((other.progress - localCarState.progress) % race.track.length + race.track.length) % race.track.length;
@@ -1608,13 +1992,13 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   dockBoostVal.textContent = localCarState.boostTicksRemaining > 0
     ? `${(localCarState.boostTicksRemaining * TICK_SECONDS).toFixed(1)}s`
     : `${localCarState.boostCharges}/${boostMax}`;
-  const jumpReady = (localCarState.jumpTicks ?? 0) === 0 && (localCarState.jumpCooldown ?? 0) === 0 && !localCarState.ghost;
+  const jumpReady = !isAirborne && (localCarState.jumpCooldown ?? 0) === 0 && !localCarState.ghost;
   dockJump.dataset.ready = String(jumpReady);
-  dockJumpVal.textContent = (localCarState.jumpTicks ?? 0) > 0
+  dockJumpVal.textContent = isAirborne
     ? "AIR!"
     : (localCarState.jumpCooldown ?? 0) > 0
       ? `${((localCarState.jumpCooldown ?? 0) * TICK_SECONDS).toFixed(1)}s`
-      : "READY";
+      : "RDY";
   const shieldCharges = localCarState.shieldCharges ?? 0;
   dockShield.dataset.ready = String(shieldCharges > 0 && localCarState.shieldTicksRemaining === 0 && !localCarState.ghost);
   dockShieldVal.textContent = localCarState.shieldTicksRemaining > 0
@@ -1623,49 +2007,55 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   const mineCharges = localCarState.mineCharges ?? 0;
   dockMine.dataset.ready = String(mineCharges > 0 && !localCarState.ghost);
   dockMineVal.textContent = String(mineCharges);
-  const bargeOffCd = (localCarState.bargeCooldown ?? 0) === 0 && !localCarState.ghost && (localCarState.jumpTicks ?? 0) === 0;
+  const bargeOffCd = (localCarState.bargeCooldown ?? 0) === 0 && !localCarState.ghost && !isAirborne;
   const boostRamReady = bargeOffCd && localCarState.boostTicksRemaining > 0;
   const sideShoveReady = bargeOffCd && adjacentRival;
   dockBarge.dataset.ready = String(boostRamReady || sideShoveReady);
   dockBargeVal.textContent = (localCarState.bargeCooldown ?? 0) > 0
     ? `${((localCarState.bargeCooldown ?? 0) * TICK_SECONDS).toFixed(1)}s`
-    : boostRamReady ? "RAM!" : sideShoveReady ? "SHOVE!" : "READY";
-  const zapReady = voltPct >= PROVISIONAL_GROOVERIDER.voltMax && !localCarState.ghost && (localCarState.jumpTicks ?? 0) === 0;
+    : boostRamReady ? "RAM!" : sideShoveReady ? "SHOVE!" : "RDY";
+  const zapReady = voltPct >= PROVISIONAL_GROOVERIDER.voltMax && !localCarState.ghost && !isAirborne;
   dockZap.dataset.ready = String(zapReady && zapHasTarget);
   dockZapVal.textContent = zapReady ? (zapHasTarget ? "FIRE!" : "100%") : `${voltPct}%`;
 
-  // Update Volt Rail-Zap Gauge
-  voltMeter.hidden = trial || !modernRules || state.phase !== "racing";
-  if (!voltMeter.hidden) {
-    voltMeter.dataset.ready = String(zapReady);
-    voltMeter.dataset.target = String(zapHasTarget);
-    voltFill.style.width = `${voltPct}%`;
-    voltLabel.textContent = zapReady
-      ? (zapHasTarget ? "ZAP LOCKED · PRESS X!" : "100% · CLOSE IN TO ZAP")
-      : `${voltPct}%`;
-  }
+  // Volt is consolidated into the gold tachometer arc + Zap dock cell (zero duplicate bottom-left bar!)
+  voltMeter.hidden = true;
+  voltFill.style.width = `${voltPct}%`;
+  voltLabel.textContent = `${voltPct}%`;
 
-  // Update Corner Approach Radar & 4-Lane Grip Strip
+  // Strict single-priority PS2 GrooveRider Alert Banner (hidden on quiet straights!)
+  const incomingZap = (localCarState.zapIncomingTicks ?? 0) > 0;
+  const stunts = stuntsForTrack(race.track);
+  let nearStunt: { readonly kind: "loop" | "corkscrew" | "gap"; readonly distanceMeters: number; readonly inside: boolean } | null = null;
+  for (const s of stunts) {
+    const inside = stuntAt(race.track, localCarState.progress, s.kind)?.stunt.id === s.id;
+    const dist = inside ? 0 : ((s.fromProgress - localCarState.progress) % race.track.length + race.track.length) % race.track.length;
+    if (inside || dist < 30) {
+      nearStunt = {
+        kind: s.kind,
+        distanceMeters: Math.max(1, Math.round(dist * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)),
+        inside,
+      };
+      break;
+    }
+  }
   const cornerInfo = upcomingCornerInfo(race.track, localCarState.progress, state.configuration.rules !== undefined);
-  if (cornerInfo !== null && (state.phase === "racing" || state.phase === "countdown")) {
-    cornerRadar.hidden = false;
+  const streak = localCarState.flowStreak ?? 0;
+  flowBadge.hidden = streak <= 0;
+  if (streak > 0) flowBadge.textContent = `FLOW ×${streak}`;
+
+  let cornerParam: { readonly inside: boolean; readonly distanceMeters: number; readonly turnRight: boolean; readonly overspeed: boolean } | null = null;
+  if (cornerInfo !== null && (cornerInfo.inside || cornerInfo.distance < 34 || localCarState.deslotPressure > 0)) {
     const entryPose = sampleTrackPose(race.track, cornerInfo.corner.fromProgress, 1.5);
     const span = ((cornerInfo.corner.toProgress - cornerInfo.corner.fromProgress) % race.track.length + race.track.length) % race.track.length;
     const midPose = sampleTrackPose(race.track, cornerInfo.corner.fromProgress + Math.min(20, span * 0.35), 1.5);
     const deltaH = Math.atan2(Math.sin(midPose.heading - entryPose.heading), Math.cos(midPose.heading - entryPose.heading));
-    const turnRight = deltaH < 0;
-    const meters = Math.max(0, Math.round(cornerInfo.distance * PROVISIONAL_PRESENTATION.worldUnitsPerProgress));
-    cornerArrow.textContent = cornerInfo.inside ? (turnRight ? "↱" : "↰") : cornerInfo.distance < 48 ? (turnRight ? "↗" : "↖") : "↑";
-    cornerLabel.textContent = cornerInfo.inside
-      ? `IN ${turnRight ? "RIGHT" : "LEFT"} CORNER · APEX ${Math.round((localCarState.apexCharge ?? 0) * 100)}%`
-      : cornerInfo.distance < 48
-        ? `${turnRight ? "RIGHT" : "LEFT"} TURN AHEAD`
-        : "STRAIGHT";
-    cornerDistance.textContent = cornerInfo.inside
-      ? `${meters}m to exit`
-      : `${meters}m to braking zone`;
-    cornerRadar.dataset.alert = localCarState.deslotPressure > 0 ? "danger" : (cornerInfo.inside || cornerInfo.distance < 34) ? "warn" : "ok";
-
+    cornerParam = {
+      inside: cornerInfo.inside,
+      distanceMeters: Math.max(0, Math.round(cornerInfo.distance * PROVISIONAL_PRESENTATION.worldUnitsPerProgress)),
+      turnRight: deltaH < 0,
+      overspeed: localCarState.deslotPressure > 0,
+    };
     const minLimit = Math.min(...cornerInfo.laneLimits);
     const maxLimit = Math.max(...cornerInfo.laneLimits);
     for (let lane = 0; lane < 4; lane++) {
@@ -1673,14 +2063,20 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
       if (cell === undefined) continue;
       cell.dataset.current = String(localCarState.lane === lane);
       const laneLimit = cornerInfo.laneLimits[lane]!;
-      const kmhLim = Math.round(laneLimit * 3.6 * PROVISIONAL_PRESENTATION.worldUnitsPerProgress);
       cell.dataset.pace = laneLimit === minLimit ? "fast" : laneLimit === maxLimit ? "safe" : "mid";
-      cell.querySelector("em")!.textContent = String(kmhLim);
+      cell.querySelector("em")!.textContent = String(Math.round(laneLimit * SCALE_KMH_FACTOR));
     }
+  }
 
-    const streak = localCarState.flowStreak ?? 0;
-    flowBadge.hidden = streak <= 0;
-    if (streak > 0) flowBadge.textContent = `FLOW ×${streak}`;
+  const banner = state.phase === "racing"
+    ? selectPriorityBanner({ incomingZap, nearStunt, corner: cornerParam })
+    : null;
+  if (banner !== null) {
+    cornerRadar.hidden = false;
+    cornerArrow.textContent = banner.arrow;
+    cornerLabel.textContent = banner.label;
+    cornerDistance.textContent = banner.detail;
+    cornerRadar.dataset.alert = banner.kind;
   } else {
     cornerRadar.hidden = true;
   }
@@ -1700,7 +2096,8 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   const standings = raceStandings(race.track, race.cars);
   const mine = standings.find((standing) => standing.carId === localCarState.id);
   const behind = standings.find((standing) => standing.position === (mine?.position ?? 0) + 1);
-  positionValue.textContent = mine === undefined ? "—" : `${mine.position} / ${standings.length}`;
+  const ordinals = ["1ST", "2ND", "3RD", "4TH"] as const;
+  positionValue.textContent = mine === undefined ? "—" : (ordinals[mine.position - 1] ?? `${mine.position}TH`);
   gapAheadValue.textContent = formatGap(mine?.gapToAhead ?? null, localCarState.speed);
   gapBehindValue.textContent = formatGap(behind === undefined ? null : behind.gapToAhead, localCarState.speed);
 
@@ -1712,9 +2109,8 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   if ((localCarState.slingshotTicks ?? 0) > 0) effects.push(["slingshot", `Slingshot ${((localCarState.slingshotTicks ?? 0) * TICK_SECONDS).toFixed(1)}s`]);
   if ((localCarState.apexTicks ?? 0) > 0) effects.push(["apex", `Apex Exit ${((localCarState.apexTicks ?? 0) * TICK_SECONDS).toFixed(1)}s`]);
   if (localCarState.shieldTicksRemaining > 0) effects.push(["shield", `Shield ${(localCarState.shieldTicksRemaining * TICK_SECONDS).toFixed(1)}s`]);
-  if ((localCarState.jumpTicks ?? 0) > 0) effects.push(["airborne", "Airborne"]);
+  if (isAirborne) effects.push(["airborne", "Airborne"]);
   if (activeStrip?.kind === "magnet") effects.push(["magnet", "Magnet Grip"]);
-  if ((localCarState.laneLockTicks ?? 0) > 0) effects.push(["locked", `Lane Locked ${((localCarState.laneLockTicks ?? 0) * TICK_SECONDS).toFixed(1)}s`]);
   if (localCarState.drafting) effects.push(["draft", "Slipstream"]);
   if (localCarState.ghost) effects.push(["ghost", "Ghost"]);
   effectList.replaceChildren(...effects.map(([kind, label]) => {
@@ -1724,10 +2120,11 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
     return item;
   }));
 
+  zapIncomingWarning.hidden = !incomingZap;
   const lockTicks = localCarState.laneLockTicks ?? 0;
   laneLockWarning.hidden = lockTicks <= 0;
   if (lockTicks > 0) {
-    laneLockWarning.textContent = `Lane servo locked · ${(lockTicks * TICK_SECONDS).toFixed(1)}s (Shift to jump!)`;
+    laneLockWarning.textContent = `LANE LOCKED · ${(lockTicks * TICK_SECONDS).toFixed(1)}s (SHIFT TO JUMP!)`;
   }
   deslotWarning.hidden = localCarState.deslotPressure <= 0;
 }
@@ -1810,17 +2207,24 @@ function addTrackContent(scene: THREE.Scene, track: Track): Map<string, PickupVi
 
 async function loadCarModels(): Promise<Map<string, THREE.Group>> {
   const loader = new GLTFLoader();
-  const models = await Promise.all(RACING_CAR_ASSETS.map(async (asset) => {
-    const model = (await loader.loadAsync(asset.modelPath)).scene;
-    model.name = asset.id;
+  const uniquePaths = [...new Set(RACING_CAR_ASSETS.map((asset) => asset.modelPath))];
+  const loadedByPath = new Map(await Promise.all(uniquePaths.map(async (modelPath) => {
+    const model = (await loader.loadAsync(modelPath)).scene;
     model.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       object.castShadow = true;
       object.receiveShadow = true;
     });
-    return [asset.id, model] as const;
-  }));
-  return new Map(models);
+    return [modelPath, model] as const;
+  })));
+  const models = new Map<string, THREE.Group>();
+  for (const asset of RACING_CAR_ASSETS) {
+    const base = loadedByPath.get(asset.modelPath)!;
+    const copy = base.clone(true);
+    copy.name = asset.id;
+    models.set(asset.id, copy);
+  }
+  return models;
 }
 
 function spinWheels(car: THREE.Group, speedPerSecond: number, frameSeconds: number): void {
@@ -1900,68 +2304,34 @@ function updateStartLights(
   }
 }
 
-interface PooledEffect { readonly mesh: THREE.Mesh; ttl: number }
-
-function createEffectPool(scene: THREE.Scene, count: number): PooledEffect[] {
-  return Array.from({ length: count }, () => {
-    const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.7, 1, 22),
-      new THREE.MeshBasicMaterial({ color: 0xffd35a, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, depthWrite: false }),
-    );
-    mesh.visible = false;
-    scene.add(mesh);
-    return { mesh, ttl: 0 };
-  });
-}
-
-function triggerEffect(pool: PooledEffect[], source: THREE.Object3D | undefined, feedback: EventFeedback, reduced: boolean): void {
-  if (source === undefined) return;
-  const effect = pool.find((candidate) => candidate.ttl === 0) ?? pool[0]!;
-  effect.ttl = reduced ? 0.33 : 0.58;
-  effect.mesh.visible = true;
-  effect.mesh.position.copy(source.position);
-  effect.mesh.rotation.copy(source.rotation);
-  effect.mesh.rotateX(-Math.PI / 2);
-  effect.mesh.translateZ(0.18);
-  effect.mesh.scale.setScalar(reduced ? 1.2 : 0.5);
-  const material = effect.mesh.material as THREE.MeshBasicMaterial;
-  material.color.set(effectColor(feedback.effect));
-  material.opacity = 0.85;
-}
-
-function effectColor(effect: EventFeedback["effect"]): number {
-  if (effect === "boost" || effect === "side-barge") return 0xffa52f;
-  if (effect === "slingshot" || effect === "strip-boost") return 0x52f5c8;
-  if (effect === "apex-exit" || effect === "launch-boost") return 0xffd252;
-  if (effect === "shield-deflect" || effect === "shield-pop" || effect === "jump") return 0x5ae2ff;
-  if (effect === "lane-locked") return 0xc084ff;
-  if (effect === "deslot-warning") return 0xff2f6d;
-  if (effect === "sparks" || effect.includes("hazard")) return 0xff6138;
-  return 0xffd35a;
-}
-
-function updateEffects(pool: PooledEffect[], reduced: boolean, frameSeconds: number): void {
-  for (const effect of pool) {
-    if (effect.ttl === 0) continue;
-    effect.ttl = Math.max(0, effect.ttl - frameSeconds);
-    if (!reduced) effect.mesh.scale.multiplyScalar(Math.exp(2.7 * frameSeconds));
-    (effect.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.85, effect.ttl / 0.2);
-    if (effect.ttl === 0) effect.mesh.visible = false;
-  }
-}
-
-function setPanel(panel: "closed" | "settings" | "credits"): void {
+function setPanel(panel: "closed" | "settings" | "credits" | "pause"): void {
   const previous = openPanel;
   openPanel = panel;
   if (panel !== "closed") { heldControls.clear(); gamepadThrottle = 0; gamepadBrake = false; sendInput(); }
+  // Authoritative solo pause: opening Pause/Settings/Credits freezes the server simulation & timer in solo mode!
+  const currentState = snapshots?.current.state;
+  const isSoloLive = currentState !== undefined && currentState.soloConfiguration !== null
+    && (currentState.phase === "countdown" || currentState.phase === "racing");
+  const pauseHeading = document.getElementById("pause-title");
+  if (pauseHeading !== null) {
+    pauseHeading.textContent = currentState?.soloConfiguration !== null ? "Paused" : "Race Menu (Live)";
+  }
+  if (isSoloLive && socket.readyState === WebSocket.OPEN) {
+    send({ type: "set_paused", paused: panel !== "closed" });
+  }
   settingsPanel.hidden = panel !== "settings";
   creditsPanel.hidden = panel !== "credits";
+  pauseOverlay.hidden = panel !== "pause";
   settingsButton.setAttribute("aria-expanded", String(panel === "settings"));
   creditsButton.setAttribute("aria-expanded", String(panel === "credits"));
+  pauseButton.setAttribute("aria-expanded", String(panel === "pause"));
   if (panel === "settings") muteControl.focus();
   if (panel === "credits") creditsPanel.focus();
+  if (panel === "pause") resumeRaceButton.focus();
   if (panel === "closed" && canControlRace()) focusRace();
-  else if (panel === "closed") (previous === "credits" ? creditsButton : settingsButton).focus({ preventScroll: true });
+  else if (panel === "closed") {
+    (previous === "credits" ? creditsButton : previous === "pause" ? pauseButton : settingsButton).focus({ preventScroll: true });
+  }
 }
 
 function focusRace(): void {
@@ -1972,7 +2342,8 @@ function focusRace(): void {
 function updateSetupControls(): void {
   const connected = socket.readyState === WebSocket.OPEN;
   const ready = assetsReady && connected && identity === null && !reconnecting && !pendingSetup;
-  for (const button of [soloButton, cupButton, createButton, joinButton]) button.disabled = !ready;
+  for (const button of [soloButton, cupButton, cupResumeButton, createButton, joinButton]) button.disabled = !ready;
+  for (const button of careerButtons) button.disabled = !ready || button.dataset.locked === "true";
   startStatus.textContent = pendingSetup ? "Starting your race…"
     : !assetsReady ? "Loading circuits and cars…"
     : !connected ? "Connecting to the race server…"
@@ -2014,10 +2385,12 @@ function showConnectionMessage(message: string): void {
 }
 
 function disableNetworkControls(): void {
-  soloButton.disabled = true; cupButton.disabled = true;
+  soloButton.disabled = true; cupButton.disabled = true; cupResumeButton.disabled = true;
+  for (const button of careerButtons) button.disabled = true;
   createButton.disabled = true;
   joinButton.disabled = true;
   startButton.disabled = true;
+  retryRoundButton.disabled = true;
   rematchButton.disabled = true;
 }
 

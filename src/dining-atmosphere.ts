@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { upgradeDiningRoomEnclosure, upgradeWorkshopEnclosure } from "./room-builders";
 
 export type LightingMood = "golden" | "sunset" | "night";
 
@@ -80,6 +81,7 @@ export function enhanceDiningScene(
   const gantryStrip = addGantryAccent(dressing);
   const flags = addFlags(dressing);
   const dust = addDust(dressing);
+  const enclosure = upgradeDiningRoomEnclosure(map);
 
   let currentMood: LightingMood = initialMood;
   let headlightLevel = 0.2;
@@ -92,9 +94,9 @@ export function enhanceDiningScene(
       scene.background = new THREE.Color(0xc8c7b8);
       scene.fog = new THREE.Fog(0xc8c7b8, 108, 222);
       renderer.toneMappingExposure = 1.02;
-      scene.environmentIntensity = 0.52;
+      scene.environmentIntensity = 0.72;
       hemi.color.setHex(0xcbe2f6); hemi.groundColor.setHex(0x7c553b); hemi.intensity = 0.88;
-      sun.color.setHex(0xffddb0); sun.intensity = 2.65; sun.position.set(-38, 62, 34);
+      sun.color.setHex(0xffddb0); sun.intensity = 2.4; sun.position.set(-38, 62, 34);
       windowFill.color.setHex(0xb8e0ff); windowFill.intensity = 0.52;
       roomBounce.color.setHex(0xffe1c2); roomBounce.intensity = 0.36;
       lamp.color.setHex(0xffb963); lamp.intensity = 95;
@@ -103,13 +105,14 @@ export function enhanceDiningScene(
       windowParts.poolMat.opacity = 1.0;
       shafts.setIntensity(0.22, 0xffe4ad);
       gantryStrip.emissiveIntensity = 0.75;
+      enclosure.setNightBoost(0.7);
       for (const mat of dressed.copperMaterials) {
         mat.emissive.setHex(0x4a290b);
         mat.emissiveIntensity = 0.1;
       }
       headlightLevel = 0.18;
-      bloomLevel = 0.14;
-      bloomCut = 1.82;
+      bloomLevel = 0.12;
+      bloomCut = 1.98;
     } else if (mood === "sunset") {
       scene.background = new THREE.Color(0x52394a);
       scene.fog = new THREE.Fog(0x52394a, 94, 200);
@@ -125,6 +128,7 @@ export function enhanceDiningScene(
       windowParts.poolMat.opacity = 1.2;
       shafts.setIntensity(0.32, 0xffa459);
       gantryStrip.emissiveIntensity = 1.65;
+      enclosure.setNightBoost(1.65);
       for (const mat of dressed.copperMaterials) {
         mat.emissive.setHex(0x8a4712);
         mat.emissiveIntensity = 0.3;
@@ -147,6 +151,7 @@ export function enhanceDiningScene(
       windowParts.poolMat.opacity = 0.35;
       shafts.setIntensity(0.16, 0x7db3ff);
       gantryStrip.emissiveIntensity = 2.6;
+      enclosure.setNightBoost(2.6);
       for (const mat of dressed.copperMaterials) {
         mat.emissive.setHex(0xff9b38);
         mat.emissiveIntensity = 0.65;
@@ -244,8 +249,9 @@ export function enhanceWorkshopScene(
   cone.rotation.set(0.32, 0, 0.28);
   overlay.add(cone);
 
-  // Floating workshop dust motes
+  // Floating workshop dust motes + enclosed textured brick/concrete workshop room (zero black void!)
   const dust = addDust(overlay);
+  const workshopEnclosure = upgradeWorkshopEnclosure(scene);
 
   const lights: { hemi?: THREE.HemisphereLight; dir?: THREE.DirectionalLight; spot?: THREE.SpotLight; points: THREE.PointLight[] } = { points: [] };
   scene.traverse((obj) => {
@@ -272,9 +278,10 @@ export function enhanceWorkshopScene(
       if (lights.spot) { lights.spot.color.setHex(0xffcf86); lights.spot.intensity = 820; }
       coneMat.uniforms.color!.value.setHex(0xffd28a);
       coneMat.uniforms.opacity!.value = 0.12;
+      workshopEnclosure.setTubeIntensity(1.3);
       headlightLevel = 0.28;
-      bloomLevel = 0.15;
-      bloomCut = 1.9;
+      bloomLevel = 0.13;
+      bloomCut = 1.98;
     } else if (mood === "sunset") {
       scene.background = new THREE.Color(0x2f1f2b);
       scene.fog = new THREE.Fog(0x2f1f2b, 58, 165);
@@ -285,6 +292,7 @@ export function enhanceWorkshopScene(
       if (lights.spot) { lights.spot.color.setHex(0xffb75c); lights.spot.intensity = 980; }
       coneMat.uniforms.color!.value.setHex(0xffa954);
       coneMat.uniforms.opacity!.value = 0.18;
+      workshopEnclosure.setTubeIntensity(1.7);
       headlightLevel = 0.62;
       bloomLevel = 0.2;
       bloomCut = 1.65;
@@ -298,6 +306,7 @@ export function enhanceWorkshopScene(
       if (lights.spot) { lights.spot.color.setHex(0xffc978); lights.spot.intensity = 1_450; }
       coneMat.uniforms.color!.value.setHex(0xffd27a);
       coneMat.uniforms.opacity!.value = 0.22;
+      workshopEnclosure.setTubeIntensity(2.4);
       headlightLevel = 0.95;
       bloomLevel = 0.28;
       bloomCut = 1.38;

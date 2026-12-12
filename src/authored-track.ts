@@ -1,5 +1,12 @@
 import rawWorkshopTrack from "./workshop-track.json";
 import rawDiningTrack from "./dining-track.json";
+import {
+  BEDROOM_STUNT_TRACK,
+  DINING_LOOP_TRACK,
+  KITCHEN_BLITZ_TRACK,
+  LIVING_ROOM_TRACK,
+  ROOF_GARDEN_TRACK,
+} from "./stunt-tracks";
 import type {
   Checkpoint,
   FixedObstacle,
@@ -133,33 +140,85 @@ export const DINING_TRACK = DINING_CONTENT.track;
 export const DEFAULT_TRACK = DINING_TRACK;
 
 export interface PlayableTrackMeta {
-  readonly id: "dining-table-run" | "workshop-bench";
+  readonly id:
+    | "dining-loop-gp"
+    | "bedroom-stunt-run"
+    | "kitchen-counter-blitz"
+    | "living-room-gp"
+    | "roof-garden-dusk"
+    | "workshop-bench"
+    | "dining-table-run";
   readonly number: string;
   readonly name: string;
   readonly eyebrow: string;
   readonly subtitle: string;
-  readonly meta: readonly [string, string];
+  readonly meta: readonly string[];
   readonly track: VersionedTrack;
 }
 
 export const PLAYABLE_TRACKS: readonly PlayableTrackMeta[] = Object.freeze([
   Object.freeze({
-    id: "dining-table-run",
+    id: "dining-loop-gp",
     number: "01",
-    name: "Dining Table Run",
-    eyebrow: "The household circuit",
-    subtitle: "Miniature cars. Full-size rivalry.",
-    meta: Object.freeze(["Four lanes", "Sweeping bridge"] as const),
-    track: DINING_TRACK,
+    name: "Dining Loop GP",
+    eyebrow: "GrooveRider Flagship",
+    subtitle: "360° chandelier loop, walnut tabletop & serving-cart open chasm.",
+    meta: Object.freeze(["360° Loop", "Table Abyss", "50° Bowl"] as const),
+    track: DINING_LOOP_TRACK,
+  }),
+  Object.freeze({
+    id: "bedroom-stunt-run",
+    number: "02",
+    name: "Bedroom Stunt Run",
+    eyebrow: "Upstairs Coaster",
+    subtitle: "Bed-to-dresser sneaker chasm & true 360° helical corkscrew.",
+    meta: Object.freeze(["360° Corkscrew", "Sneaker Chasm", "50° Bowl"] as const),
+    track: BEDROOM_STUNT_TRACK,
+  }),
+  Object.freeze({
+    id: "kitchen-counter-blitz",
+    number: "03",
+    name: "Kitchen Counter Blitz",
+    eyebrow: "Multi-Tier Arena",
+    subtitle: "360° toaster loop, granite counter-to-island chasm & fridge dive.",
+    meta: Object.freeze(["360° Loop", "Island Abyss", "55° Drop"] as const),
+    track: KITCHEN_BLITZ_TRACK,
+  }),
+  Object.freeze({
+    id: "living-room-gp",
+    number: "04",
+    name: "Living Room GP",
+    eyebrow: "Lounge Grand Prix",
+    subtitle: "48° velvet sofa wall-bank, coffee-table chasm & fireplace loop.",
+    meta: Object.freeze(["Sofa Wall-Bank", "Fireplace Loop", "Table Abyss"] as const),
+    track: LIVING_ROOM_TRACK,
+  }),
+  Object.freeze({
+    id: "roof-garden-dusk",
+    number: "05",
+    name: "Roof Garden Dusk",
+    eyebrow: "Twilight Finale",
+    subtitle: "Counter-clockwise pergola loop, terracotta planters & koi-pond chasm.",
+    meta: Object.freeze(["Pergola Loop", "Koi Pond Gap", "Dusk Sky"] as const),
+    track: ROOF_GARDEN_TRACK,
   }),
   Object.freeze({
     id: "workshop-bench",
-    number: "02",
+    number: "06",
     name: "Workshop Bench",
-    eyebrow: "The technical circuit",
-    subtitle: "Elevated flyover. Hazards on the deck.",
-    meta: Object.freeze(["Four lanes", "Flyover & clutter"] as const),
+    eyebrow: "Bonus Circuit",
+    subtitle: "Technical figure-8 overpass weaving past tools & brick wall.",
+    meta: Object.freeze(["Figure-8", "Overpass", "32° Banking"] as const),
     track: WORKSHOP_TRACK,
+  }),
+  Object.freeze({
+    id: "dining-table-run",
+    number: "07",
+    name: "Dining Table Run",
+    eyebrow: "Classic Speedway",
+    subtitle: "Original four-lane under-table speedway for slipstream duels.",
+    meta: Object.freeze(["High-Speed Oval", "Under-Table"] as const),
+    track: DINING_TRACK,
   }),
 ]);
 

@@ -14,7 +14,7 @@ import type { IdentifiedRaceEvent } from "./feedback";
 import type { RaceConfiguration, LaneChangeDirection } from "./race";
 import { isRacingCarAssetId } from "./racing-assets";
 
-export const PROTOCOL_VERSION = 11 as const;
+export const PROTOCOL_VERSION = 12 as const;
 
 interface CommandBase {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -77,6 +77,11 @@ export interface RematchCommand extends CommandBase {
   readonly raceId: string;
 }
 
+export interface SetPausedCommand extends CommandBase {
+  readonly type: "set_paused";
+  readonly paused: boolean;
+}
+
 export type ClientCommand =
   | CreateRoomCommand
   | CreateSoloRaceCommand
@@ -84,7 +89,8 @@ export type ClientCommand =
   | ReconnectCommand
   | StartRaceCommand
   | InputCommand
-  | RematchCommand;
+  | RematchCommand
+  | SetPausedCommand;
 
 export interface ServerSnapshotMessage<State = unknown> {
   readonly protocolVersion: typeof PROTOCOL_VERSION;
@@ -204,6 +210,10 @@ export function parseClientCommand(data: string | Uint8Array): ClientCommand {
       requireExactKeys(value, ["protocolVersion", "type", "seq", "raceId", ...configurationKeys(value)]);
       requireRaceId(value.raceId);
       return value as unknown as RematchCommand;
+    case "set_paused":
+      requireExactKeys(value, ["protocolVersion", "type", "seq", "paused"]);
+      if (typeof value.paused !== "boolean") fail("Paused state must be a boolean");
+      return value as unknown as SetPausedCommand;
     default:
       throw new ProtocolError("Unknown command type");
   }

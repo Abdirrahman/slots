@@ -78,18 +78,21 @@ export function botInput(
   if (car === undefined || car.result !== "racing" || car.crashRecoveryTicksRemaining > 0) return {};
   const targetSpeed = automaticSpeedTarget(state.track, car, 0, state.configuration.rules !== undefined);
   const modernRules = state.configuration.rules !== undefined;
-  const wantsJump = modernRules && profile.lineWeight > 0
+  const dodgeIncomingZap = modernRules && profile.lineWeight > 0
+    && (car.zapIncomingTicks ?? 0) > 0 && (car.zapIncomingTicks ?? 0) <= (profile.defendsLane ? 5 : 3);
+  const wantsJump = modernRules
     && (car.jumpTicks ?? 0) === 0 && (car.jumpCooldown ?? 0) === 0 && car.laneTransition === null
-    && ((state.track.fixedObstacles ?? []).some((obstacle) => obstacle.lane === car.lane && isAhead(state, car.progress, obstacle.progress, 5.5))
+    && (dodgeIncomingZap
+      || (state.track.fixedObstacles ?? []).some((obstacle) => obstacle.lane === car.lane && isAhead(state, car.progress, obstacle.progress, 5.5))
       || state.hazards.some((hazard) => hazard.phase === "active" && hazard.lane === car.lane && isAhead(state, car.progress, hazard.progress, 5.5)));
-  const wantsSideBarge = modernRules && profile.lineWeight > 0 && car.boostTicksRemaining === 0
+  const wantsSideBarge = modernRules && car.boostTicksRemaining === 0
     && (car.bargeCooldown ?? 0) === 0 && (car.jumpTicks ?? 0) === 0
-    && (profile.defendsLane || activeCorner(state.track, car.progress) !== null)
+    && (profile.defendsLane || activeCorner(state.track, car.progress) !== null || (state.tick % 9 === 0))
     && state.cars.some((other) => other.id !== car.id && other.result === "racing" && !other.ghost
       && other.crashRecoveryTicksRemaining === 0 && (other.jumpTicks ?? 0) === 0
       && other.laneTransition === null && Math.abs(other.lane - car.lane) === 1
       && cyclicClearance(car.progress, other.progress, state.track.length) <= PROVISIONAL_GROOVERIDER.sideBargeRangeProgress);
-  const wantsZap = modernRules && profile.lineWeight > 0
+  const wantsZap = modernRules
     && (car.voltCharge ?? 0) >= PROVISIONAL_GROOVERIDER.voltMax && (car.jumpTicks ?? 0) === 0
     && state.cars.some((other) => other.id !== car.id && other.result === "racing" && !other.ghost
       && other.crashRecoveryTicksRemaining === 0 && (other.jumpTicks ?? 0) === 0

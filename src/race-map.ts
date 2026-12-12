@@ -1,6 +1,7 @@
 import { sampleTrackPose, type TrackPose } from "./presentation";
 import type { CarState, HazardState, PowerUpOpportunityState, Track } from "./race";
 import { stripsForTrack } from "./track-strips";
+import { stuntsForTrack } from "./track-stunts";
 
 export interface RaceMapExtras {
   readonly pickups?: readonly PowerUpOpportunityState[];
@@ -72,6 +73,20 @@ export function createRaceMap(canvas: HTMLCanvasElement, track: Track) {
         : "rgba(255, 214, 74, 0.88)";
     base.lineWidth = 2.6;
     base.stroke();
+  }
+
+  // Stunt highlights: 360° loops in electric magenta, chasm jumps in glowing amber
+  for (const stunt of stuntsForTrack(track)) {
+    const mid = sampleTrackPose(track, (stunt.fromProgress + stunt.toProgress) * 0.5, 1.5);
+    const [sx, sy] = project(mid);
+    base.save();
+    base.beginPath();
+    const isInverted = stunt.kind === "loop" || stunt.kind === "corkscrew";
+    base.arc(sx, sy, isInverted ? 5.5 : 4.2, 0, Math.PI * 2);
+    base.strokeStyle = stunt.kind === "corkscrew" ? "#c278ff" : stunt.kind === "loop" ? "#ff5ce6" : "#ffbe3b";
+    base.lineWidth = 2.2;
+    base.stroke();
+    base.restore();
   }
 
   // Checkpoint ticks

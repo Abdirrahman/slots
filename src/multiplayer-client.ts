@@ -274,6 +274,12 @@ function isRaceEvent(value: unknown): value is RaceEvent {
       && isPositiveSafeInteger(value.ticks) && (value.ticks as number) <= PROVISIONAL_GROOVERIDER.railZapLockTicks;
     case "strip_boost": return hasExactKeys(value, [...timed, "carId", "stripId"])
       && isPlayerId(value.carId) && stableSourceId(value.stripId);
+    case "zap_fired": return hasExactKeys(value, [...timed, "carId", "targetCarId"])
+      && isPlayerId(value.carId) && isPlayerId(value.targetCarId) && value.carId !== value.targetCarId;
+    case "zap_dodged": return hasExactKeys(value, [...timed, "carId"]) && isPlayerId(value.carId);
+    case "stunt_bonus": return hasExactKeys(value, [...timed, "carId", "stuntId", "kind"])
+      && isPlayerId(value.carId) && stableSourceId(value.stuntId)
+      && (value.kind === "loop" || value.kind === "corkscrew" || value.kind === "gap");
     default: return false;
   }
 }
@@ -287,7 +293,9 @@ function isValidMilestone6State(state: Record<string, unknown>, localPlayerId: s
     "roomCode", "phase", "stateVersion", "raceId", "countdownTicksRemaining",
     "configuration", "soloConfiguration", "configuredBots", "players", "race", "lastProcessedInputSequence",
     "localConnectionGeneration", "localRole", "canControlRace", "canStartRace", "canRematch",
+    ...(state.paused === undefined ? [] : ["paused"]),
   ]) || !isRoomCode(state.roomCode)
+    || (state.paused !== undefined && typeof state.paused !== "boolean")
     || !["open", "countdown", "racing", "results"].includes(String(state.phase))
     || !isPositiveSafeInteger(state.stateVersion)
     || !(state.raceId === null || isRaceId(state.raceId))
@@ -342,7 +350,7 @@ function isValidMilestone6State(state: Record<string, unknown>, localPlayerId: s
   if (![...carIds].every((id) => racerSeatIds.has(id) || botIds.has(id))
     || (phase !== "open" && [...botIds].some((id) => !carIds.has(id)))
     || !players.every((player) => isValidPlayerState(player, phase as string, carIds))) return false;
-  const localCanControl = phase === "racing" && local.role === "racer"
+  const localCanControl = state.paused !== true && phase === "racing" && local.role === "racer"
     && local.controller === "human" && local.reclaimPending === false;
   return state.canControlRace === localCanControl
     && state.canStartRace === (phase === "open" && local.role === "racer" && local.isHost === true)
@@ -426,7 +434,7 @@ function isValidRace(value: unknown, roomConfiguration: Record<string, unknown>)
     if ((value.configuration as Record<string, unknown>).rules !== undefined && (
       ["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
         "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak",
-        "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge"].some((key) => car[key] === undefined)
+        "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge", "zapIncomingTicks"].some((key) => car[key] === undefined)
       || (car.boostCharges as number) > 2 || (car.boostCharges as number) + (car.shieldCharges as number) + (car.mineCharges as number) > 3
       || (car.lastPickupTick as number) > (value.tick as number)
     )) return false;
@@ -474,14 +482,17 @@ function isValidRace(value: unknown, roomConfiguration: Record<string, unknown>)
   for (const location of (value.track.hazardPlacementLocations ?? []) as Record<string, unknown>[]) {
     locations.set(location.id as string, location);
   }
+  const modernRules = (value.configuration as Record<string, unknown>).rules !== undefined;
   const hazardIds = new Set<string>();
   return value.hazards.every((hazard) => {
     if (!isObject(hazard) || !hasExactKeys(hazard, ["id", "locationId", "progress", "lane", "phase", "ticksRemaining"])) return false;
     const location = locations.get(hazard.locationId as string);
+    const isDynamicMine = modernRules && hazard.locationId === "drop-mine"
+      && isFiniteRange(hazard.progress, 0, trackLength) && isLane(hazard.lane);
+    const validPlacement = isDynamicMine
+      || (location !== undefined && hazard.progress === location.progress && isLane(hazard.lane) && (location.allowedLanes as unknown[]).includes(hazard.lane));
     return typeof hazard.id === "string" && hazard.id.length > 0 && !hazardIds.has(hazard.id)
-      && typeof hazard.locationId === "string" && location !== undefined
-      && hazard.progress === location.progress
-      && isLane(hazard.lane) && (location.allowedLanes as unknown[]).includes(hazard.lane)
+      && typeof hazard.locationId === "string" && validPlacement
       && (hazard.phase === "warning" || hazard.phase === "active")
       && Number.isSafeInteger(hazard.ticksRemaining) && (hazard.ticksRemaining as number) > 0
       && (hazard.ticksRemaining as number) <= (hazard.phase === "warning"
@@ -588,7 +599,8 @@ function isValidCar(
     "respawnProgress",
     ...["shieldCharges", "mineCharges", "travelled", "lastPickupTravel", "lastPickupTick", "bargeTicks", "bargeCooldown",
       "draftCharge", "slingshotTicks", "apexCharge", "apexTicks", "flowStreak",
-      "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge"].filter((key) => value[key] !== undefined),
+      "jumpTicks", "jumpCooldown", "laneLockTicks", "voltCharge", "zapIncomingTicks",
+      "zapAttackerId", "gapAirTicks", "gapLaunchSpeed"].filter((key) => value[key] !== undefined),
   ])) return false;
   if (["shieldCharges", "mineCharges"].some((key) => value[key] !== undefined && (!isNonNegativeSafeInteger(value[key]) || (value[key] as number) > 1))
     || value.travelled !== undefined && !isNonNegativeFinite(value.travelled)
@@ -604,7 +616,11 @@ function isValidCar(
     || value.jumpTicks !== undefined && (!isNonNegativeSafeInteger(value.jumpTicks) || (value.jumpTicks as number) > PROVISIONAL_GROOVERIDER.jumpTicks)
     || value.jumpCooldown !== undefined && (!isNonNegativeSafeInteger(value.jumpCooldown) || (value.jumpCooldown as number) > PROVISIONAL_GROOVERIDER.jumpCooldownTicks)
     || value.laneLockTicks !== undefined && (!isNonNegativeSafeInteger(value.laneLockTicks) || (value.laneLockTicks as number) > PROVISIONAL_GROOVERIDER.railZapLockTicks)
-    || value.voltCharge !== undefined && !isFiniteRange(value.voltCharge, 0, PROVISIONAL_GROOVERIDER.voltMax, true)) return false;
+    || value.voltCharge !== undefined && !isFiniteRange(value.voltCharge, 0, PROVISIONAL_GROOVERIDER.voltMax, true)
+    || value.zapIncomingTicks !== undefined && (!isNonNegativeSafeInteger(value.zapIncomingTicks) || (value.zapIncomingTicks as number) > PROVISIONAL_GROOVERIDER.railZapTravelTicks)
+    || value.zapAttackerId !== undefined && !(value.zapAttackerId === null || isPlayerId(value.zapAttackerId))
+    || value.gapAirTicks !== undefined && !isNonNegativeSafeInteger(value.gapAirTicks)
+    || value.gapLaunchSpeed !== undefined && !isNonNegativeFinite(value.gapLaunchSpeed)) return false;
   const transition = value.laneTransition;
   const contact = value.ordinaryContact;
   const validTransition = transition === null || (

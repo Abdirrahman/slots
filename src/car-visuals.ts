@@ -7,6 +7,14 @@ export const CAR_LIVERY_COLORS: Readonly<Record<string, string>> = Object.freeze
   "r2-car-muscle": "#f5ad3b",
   "r2-car-prototype": "#4fdaf2",
   "r2-car-gt": "#b47bff",
+  "toy-car-sport": "#4b90e8",
+  "toy-car-starter": "#e85646",
+  "toy-car-offroad": "#3da864",
+  "toy-car-family": "#f2c63b",
+  "r2-car-muscle-cop": "#e2e8f0",
+  "r2-car-prototype-chrome": "#7ae8ff",
+  "r2-car-gt-neon": "#ff52d9",
+  "r2-car-club-gold": "#ffd04d",
 });
 
 export interface CarSpecBars {
@@ -21,6 +29,14 @@ export const CAR_SPEC_BARS: Readonly<Record<string, CarSpecBars>> = Object.freez
   "r2-car-muscle": Object.freeze({ speed: 96, accel: 64, brakes: 62, agility: 58 }),
   "r2-car-prototype": Object.freeze({ speed: 70, accel: 96, brakes: 80, agility: 96 }),
   "r2-car-gt": Object.freeze({ speed: 86, accel: 76, brakes: 96, agility: 80 }),
+  "toy-car-sport": Object.freeze({ speed: 84, accel: 88, brakes: 84, agility: 92 }),
+  "toy-car-starter": Object.freeze({ speed: 76, accel: 84, brakes: 90, agility: 82 }),
+  "toy-car-offroad": Object.freeze({ speed: 92, accel: 74, brakes: 70, agility: 72 }),
+  "toy-car-family": Object.freeze({ speed: 88, accel: 78, brakes: 76, agility: 74 }),
+  "r2-car-muscle-cop": Object.freeze({ speed: 98, accel: 70, brakes: 70, agility: 68 }),
+  "r2-car-prototype-chrome": Object.freeze({ speed: 74, accel: 98, brakes: 84, agility: 98 }),
+  "r2-car-gt-neon": Object.freeze({ speed: 90, accel: 82, brakes: 98, agility: 84 }),
+  "r2-car-club-gold": Object.freeze({ speed: 88, accel: 90, brakes: 88, agility: 88 }),
 });
 
 let sharedCarShadow: THREE.CanvasTexture | undefined;
@@ -101,32 +117,39 @@ function braidGlowTexture(): THREE.CanvasTexture {
   return sharedBraidGlow;
 }
 
-function upgradeMaterial(material: THREE.Material): THREE.Material {
+function upgradeMaterial(material: THREE.Material, livery?: RacingCarAsset["liveryOverride"]): THREE.Material {
   const cloned = material.clone();
   if (!(cloned instanceof THREE.MeshStandardMaterial)) return cloned;
   const name = cloned.name.toLowerCase();
-  const isPaint = name.includes("paint") || name.includes("body") || name.includes("stripe") || name.includes("livery") || name.includes("hood") || name.includes("wing") || name.includes("spoiler");
+  const isStripe = name.includes("stripe") || name.includes("accent") || name.includes("wing") || name.includes("spoiler");
+  const isPaint = isStripe || name.includes("paint") || name.includes("body") || name.includes("livery") || name.includes("hood") || name.includes("chassis");
   const isGlass = name.includes("glass") || name.includes("window") || name.includes("cabin") || name.includes("windshield");
   const isTail = name.endsWith("-taillights") || name.includes("taillight");
   const isHead = name.includes("headlight") || name.includes("lamp");
 
   if (isPaint || isGlass) {
+    const color = cloned.color.clone();
+    if (livery !== undefined && !isGlass) {
+      color.setHex(isStripe ? livery.accent : livery.primary);
+    } else if (isGlass) {
+      color.multiplyScalar(0.55);
+    }
     const physical = new THREE.MeshPhysicalMaterial({
       name: cloned.name,
-      color: cloned.color.clone(),
-      map: cloned.map,
+      color,
+      map: livery !== undefined && !isGlass ? null : cloned.map,
       normalMap: cloned.normalMap,
       roughnessMap: cloned.roughnessMap,
       metalnessMap: cloned.metalnessMap,
       emissive: cloned.emissive.clone(),
       emissiveMap: cloned.emissiveMap,
       emissiveIntensity: cloned.emissiveIntensity,
-      roughness: isGlass ? 0.16 : 0.25,
-      metalness: isGlass ? 0.16 : 0.32,
-      clearcoat: 1.0,
-      clearcoatRoughness: isGlass ? 0.16 : 0.18,
-      reflectivity: 0.92,
-      envMapIntensity: isGlass ? 1.45 : 1.25,
+      roughness: isGlass ? 0.16 : (livery?.roughness ?? 0.24),
+      metalness: isGlass ? 0.22 : (livery?.metalness ?? 0.34),
+      clearcoat: 0.84,
+      clearcoatRoughness: isGlass ? 0.17 : 0.21,
+      reflectivity: 0.86,
+      envMapIntensity: isGlass ? 1.32 : 1.04,
       side: cloned.side,
     });
     cloned.dispose();
@@ -163,8 +186,8 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
   model.traverse((object) => {
     if (!(object instanceof THREE.Mesh)) return;
     object.material = Array.isArray(object.material)
-      ? object.material.map(upgradeMaterial)
-      : upgradeMaterial(object.material);
+      ? object.material.map((m) => upgradeMaterial(m, asset.liveryOverride))
+      : upgradeMaterial(object.material, asset.liveryOverride);
     for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
       if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
       const lower = mat.name.toLowerCase();
@@ -320,32 +343,57 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
   laneLockRing.visible = false;
   car.add(laneLockRing);
 
-  // Dual-layer plasma exhaust (outer envelope + white-hot inner core)
+  // Authentic miniature slot-car underbody guide blade & brass pickup braids
+  const guideBlade = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, 0.12, 0.42),
+    new THREE.MeshStandardMaterial({ color: 0x161a20, roughness: 0.5 }),
+  );
+  guideBlade.position.set(0, -0.02, halfLen * 0.58);
+  const braidMat = new THREE.MeshStandardMaterial({ color: 0xd8a24a, roughness: 0.32, metalness: 0.88 });
+  for (const bx of [-0.14, 0.14]) {
+    const braid = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, 0.46), braidMat);
+    braid.position.set(bx, 0.02, halfLen * 0.56);
+    model.add(braid);
+  }
+  model.add(guideBlade);
+
+  // Sleek translucent additive plasma exhaust plumes (never bulky opaque spikes!)
   const boostOuter = new THREE.Mesh(
-    new THREE.ConeGeometry(0.24, 1.35, 12),
+    new THREE.ConeGeometry(0.15, 0.96, 12),
     new THREE.MeshBasicMaterial({
-      color: 0x5ee0ff, transparent: true, opacity: 0.78,
+      color: 0x5ee0ff, transparent: true, opacity: 0.48,
       blending: THREE.AdditiveBlending, depthWrite: false,
     }),
   );
   boostOuter.name = "boost-effect";
   boostOuter.rotation.x = -Math.PI / 2;
-  boostOuter.position.set(0, 0.27, -halfLen - 0.52);
+  boostOuter.position.set(0, 0.25, -halfLen - 0.36);
   boostOuter.visible = false;
   car.add(boostOuter);
 
   const boostCore = new THREE.Mesh(
-    new THREE.ConeGeometry(0.11, 0.88, 10),
+    new THREE.ConeGeometry(0.075, 0.62, 10),
     new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.92,
+      color: 0xffffff, transparent: true, opacity: 0.72,
       blending: THREE.AdditiveBlending, depthWrite: false,
     }),
   );
   boostCore.name = "boost-core-effect";
   boostCore.rotation.x = -Math.PI / 2;
-  boostCore.position.set(0, 0.27, -halfLen - 0.34);
+  boostCore.position.set(0, 0.25, -halfLen - 0.22);
   boostCore.visible = false;
   car.add(boostCore);
+
+  // Subtle floating arcade chevron above the player's car during wide broadside 360° loop/corkscrew panoramas!
+  const playerBeacon = new THREE.Mesh(
+    new THREE.ConeGeometry(0.32, 0.52, 4),
+    new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.92 }),
+  );
+  playerBeacon.name = "player-beacon-effect";
+  playerBeacon.rotation.x = Math.PI;
+  playerBeacon.position.set(0, 1.85, 0);
+  playerBeacon.visible = false;
+  car.add(playerBeacon);
 
   car.userData.wheels = asset.wheelObjects
     .map((name) => model.getObjectByName(name))
@@ -367,12 +415,17 @@ export interface CarVisualUpdate {
   readonly reducedMotion: boolean;
   readonly headlightStrength: number;
   readonly hideCloseEffects?: boolean;
+  readonly wrecking?: boolean;
+  readonly chasmLift?: number;
+  readonly chasmFrac?: number;
+  readonly showPlayerBeacon?: boolean;
 }
 
 /** Updates dynamic lights, clearcoat/transparency, jump arc, fishtail drift, plasma plumes, shield, and suspension physics. */
 export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVisualUpdate): void {
   const model = car.children[0]!;
   const recovering = state.crashRecoveryTicksRemaining > 0;
+  const wrecking = opts.wrecking === true;
   const active = state.result === "racing" && !recovering;
   const boosting = state.boostTicksRemaining > 0;
   const slingshotting = (state.slingshotTicks ?? 0) > 0;
@@ -382,43 +435,49 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
   const sideBarging = barging && !boosting;
   const bargeArmed = boostRamming && (state.bargeTicks ?? 0) <= 6;
   const jumpTicks = state.jumpTicks ?? 0;
-  const airborne = active && jumpTicks > 0;
+  const chasmLift = opts.chasmLift ?? 0;
+  const airborne = active && (jumpTicks > 0 || chasmLift > 0.05);
   const laneLocked = active && (state.laneLockTicks ?? 0) > 0;
   const deslotting = state.deslotPressure > 0 && !airborne;
   const closeHidden = opts.hideCloseEffects === true;
 
-  // Parabolic GrooveRider Slot Jump height (17 ticks -> ~1.38u peak height)
-  const jumpProgress = airborne ? Math.min(1, Math.max(0, 1 - jumpTicks / 17)) : 0;
-  const jumpHeight = airborne ? Math.sin(jumpProgress * Math.PI) * 1.38 : 0;
+  // Parabolic GrooveRider Slot Jump & Broken-Track Chasm Jump height (never double-stacks into sky!)
+  const jumpProgress = active && jumpTicks > 0 ? Math.min(1, Math.max(0, 1 - jumpTicks / 17)) : 0;
+  const slotHop = active && jumpTicks > 0 ? Math.sin(jumpProgress * Math.PI) * 1.32 : 0;
+  const jumpHeight = Math.max(slotHop, chasmLift);
 
   // Suspension micro-physics + progressive GrooveRider corner fishtail drift + jump takeoff pitch
-  if (!opts.reducedMotion) {
+  if (!opts.reducedMotion && !wrecking) {
     const trans = state.laneTransition;
     const snapWave = trans === null ? 0 : Math.sin(trans.progress * Math.PI);
     const snapDir = trans === null ? 0 : trans.to - trans.from;
-    const laneLean = snapDir * snapWave * -0.135;
-    const laneYaw = snapDir * snapWave * (trans?.phase === "returning" ? -0.14 : 0.14);
-    const sideJolt = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.24 : 0;
+    const laneLean = snapDir * snapWave * -0.145;
+    const laneYaw = snapDir * snapWave * (trans?.phase === "returning" ? -0.16 : 0.16);
+    const sideJolt = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.28 : 0;
+    const sideShift = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.24 : 0;
     // GrooveRider fishtail: rear swings progressively around the front slot pin as deslotPressure climbs
     const pressureFrac = Math.min(1, state.deslotPressure / 0.45);
     const fishtailSign = state.lane >= 2 ? 1 : -1;
     const fishtailYaw = deslotting
-      ? fishtailSign * (pressureFrac * 0.34 + Math.sin(opts.elapsedSeconds * 44) * pressureFrac * 0.06)
+      ? fishtailSign * (pressureFrac * 0.38 + Math.sin(opts.elapsedSeconds * 46) * pressureFrac * 0.07)
       : 0;
-    const cornerJitter = deslotting ? Math.sin(opts.elapsedSeconds * 58) * Math.min(0.06, state.deslotPressure * 0.15) : 0;
+    const cornerJitter = deslotting ? Math.sin(opts.elapsedSeconds * 58) * Math.min(0.065, state.deslotPressure * 0.16) : 0;
     model.rotation.z = THREE.MathUtils.lerp(model.rotation.z, laneLean + cornerJitter + sideJolt, 1 - Math.exp(-18 * opts.frameSeconds));
     model.rotation.y = THREE.MathUtils.lerp(model.rotation.y, laneYaw + fishtailYaw, 1 - Math.exp(-16 * opts.frameSeconds));
     const speedDelta = opts.previousSpeed - state.speed;
-    const surgeSquat = boosting ? -0.032 : (slingshotting || apexSurging) ? -0.022 : 0;
-    const jumpPitch = airborne ? -0.26 * Math.cos(jumpProgress * Math.PI) : 0;
+    const surgeSquat = boosting ? -0.036 : (slingshotting || apexSurging) ? -0.024 : 0;
+    // Smooth parabolic pitch: nose-up on launch, level at apex, nose-down toward landing!
+    const flightFrac = jumpTicks > 0 ? jumpProgress : (opts.chasmFrac ?? 0.5);
+    const jumpPitch = airborne ? -0.32 * Math.cos(flightFrac * Math.PI) : 0;
     const targetPitch = airborne
       ? jumpPitch
-      : Math.max(-0.042, Math.min(0.055, speedDelta * 0.045 + surgeSquat));
+      : Math.max(-0.048, Math.min(0.06, speedDelta * 0.05 + surgeSquat));
     model.rotation.x = THREE.MathUtils.lerp(model.rotation.x, targetPitch, 1 - Math.exp(-15 * opts.frameSeconds));
-    model.position.y = recovering ? Math.abs(Math.sin(opts.elapsedSeconds * 14)) * 0.24 : jumpHeight;
+    model.position.x = THREE.MathUtils.lerp(model.position.x, sideShift, 1 - Math.exp(-22 * opts.frameSeconds));
+    model.position.y = jumpHeight;
   } else {
     model.rotation.set(0, 0, 0);
-    model.position.y = jumpHeight;
+    model.position.set(0, wrecking ? 0 : jumpHeight, 0);
   }
 
   // Ground contact shadow stays pinned to the slot track and shrinks/fades with jump altitude
@@ -514,13 +573,24 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
     boostCore.scale.set(baseScale * 0.85, baseScale * pulse * 0.95, baseScale * 0.85);
   }
 
-  // Ghost / crash transparency
+  // Broadside loop/corkscrew player identification chevron so your car pops immediately from 17u away!
+  const playerBeacon = car.getObjectByName("player-beacon-effect") as THREE.Mesh | undefined;
+  if (playerBeacon !== undefined) {
+    playerBeacon.visible = opts.showPlayerBeacon === true && !closeHidden;
+    if (playerBeacon.visible) {
+      playerBeacon.position.y = 1.75 + jumpHeight + (opts.reducedMotion ? 0 : Math.sin(opts.elapsedSeconds * 8) * 0.16);
+      playerBeacon.rotation.y = opts.elapsedSeconds * 3.2;
+    }
+  }
+
+  // Ghost transparency (wrecked tumbling cars stay 100% solid die-cast metal & plastic!)
   car.traverse((object) => {
     if (!(object instanceof THREE.Mesh) || object.name.endsWith("-effect")) return;
     const materials = Array.isArray(object.material) ? object.material : [object.material];
     for (const material of materials) {
-      material.transparent = state.ghost || recovering;
-      material.opacity = recovering ? 0.34 : state.ghost ? 0.5 : 1;
+      const ghostFade = state.ghost && !wrecking;
+      material.transparent = ghostFade || (recovering && !wrecking);
+      material.opacity = wrecking ? 1 : recovering ? 0.55 : ghostFade ? 0.52 : 1;
     }
   });
 }
@@ -534,7 +604,7 @@ export function updatePreviewCarLighting(car: THREE.Group, headlightStrength: nu
   }
   const headMats = car.userData.headlightMaterials as THREE.MeshStandardMaterial[] | undefined;
   if (headMats !== undefined) {
-    for (const mat of headMats) mat.emissiveIntensity = 1.1 + headlightStrength * 2.8;
+    for (const mat of headMats) mat.emissiveIntensity = 0.55 + headlightStrength * 1.45;
   }
   const tailMats = car.userData.taillightMaterials as THREE.MeshStandardMaterial[] | undefined;
   if (tailMats !== undefined) {

@@ -80,9 +80,12 @@ export class RaceAudio {
   private step = 0;
   private bar = 0;
   private wantsMusic = false;
+  private finalLap = false;
+  private trackTheme: "funk" | "electro" | "garage" = "funk";
   private pattern = breakbeatPattern(0);
   private lastWarningAt = -Infinity;
   private lastContactAt = -Infinity;
+  private lastSquealAt = -Infinity;
 
   constructor(settings: LocalSettings) { this.settings = settings; }
 
@@ -126,6 +129,28 @@ export class RaceAudio {
     this.surging = surging;
     this.racing = racing;
     this.refreshEngine();
+  }
+
+  /** Final lap speeds up the big-beat groove and opens the synth filter for last-lap urgency! */
+  setFinalLap(active: boolean): void {
+    this.finalLap = active;
+  }
+
+  /** Selects distinct GrooveRider room groove character (70s Funk / Electro Big-Beat / Garage Break). */
+  setTrackTheme(trackId: string): void {
+    if (trackId === "kitchen-counter-blitz" || trackId === "bedroom-stunt-run") this.trackTheme = "electro";
+    else if (trackId === "workshop-bench" || trackId === "roof-garden-dusk") this.trackTheme = "garage";
+    else this.trackTheme = "funk";
+  }
+
+  /** Rising bandpass filter-sweep whoosh when launching into a 360° loop, corkscrew, or chasm jump! */
+  playStuntWhoosh(kind: "loop" | "corkscrew" | "gap"): void {
+    if (this.context === null || this.context.state !== "running" || this.settings.muted) return;
+    const at = this.context.currentTime;
+    const startHz = kind === "gap" ? 280 : 190;
+    const endHz = kind === "corkscrew" ? 1_420 : 1_120;
+    this.tone(startHz, endHz, at, 0.34, 0.085, "triangle");
+    this.noiseBurst(at, 0.3, 0.055, kind === "gap" ? 2_600 : 1_800, "bandpass");
   }
 
   /** The soundtrack runs while a Race is live and stops the moment it is not. */
@@ -201,6 +226,18 @@ export class RaceAudio {
       this.tone(260, 1_240, at, 0.22, 0.11, "triangle");
       this.tone(520, 1_680, at + 0.04, 0.2, 0.07, "sine");
       this.noiseBurst(at, 0.22, 0.065, 3_400, "bandpass");
+    } else if (cue === "zap-fired") {
+      this.tone(360, 1_860, at, 0.26, 0.11, "sawtooth");
+      this.noiseBurst(at, 0.28, 0.08, 5_200, "highpass");
+    } else if (cue === "zap-dodged") {
+      this.tone(660, 1_320, at, 0.12, 0.11, "triangle");
+      this.tone(990, 1_980, at + 0.05, 0.18, 0.08, "sine");
+    } else if (cue === "stunt-bonus") {
+      for (const [idx, note] of [0, 4, 7, 12].entries()) {
+        const hz = semitonesToHz(note, 329.63);
+        this.tone(hz, hz * 1.03, at + idx * 0.045, 0.24, 0.095, "triangle");
+      }
+      this.noiseBurst(at, 0.22, 0.06, 3_000, "bandpass");
     } else if (cue === "deslot-warning" || cue === "hazard-warning") {
       const hz = cue === "deslot-warning" ? 540 : 392;
       this.tone(hz, hz * 0.88, at, 0.09, 0.1, "triangle");
@@ -241,6 +278,43 @@ export class RaceAudio {
     const at = this.context.currentTime;
     this.tone(420, 660, at, 0.045, 0.045, "triangle");
     this.noiseBurst(at, 0.04, 0.032, 3_400, "bandpass");
+  }
+
+  /** Rising tire/braid corner squeal scaled by deslot pressure so players hear the grip edge. */
+  playGripSqueal(pressureFraction: number): void {
+    if (this.context === null || this.context.state !== "running" || this.settings.muted || pressureFraction < 0.12) return;
+    const at = this.context.currentTime;
+    if (at - this.lastSquealAt < 0.16) return;
+    this.lastSquealAt = at;
+    const baseHz = 980 + pressureFraction * 840;
+    this.tone(baseHz, baseHz * 1.06, at, 0.14, 0.035 + pressureFraction * 0.04, "sawtooth");
+    this.noiseBurst(at, 0.13, 0.02 + pressureFraction * 0.03, 3_200, "bandpass");
+  }
+
+  /** Metallic plastic tumble bounce during an off-rail wipeout. */
+  playWreckBounce(): void {
+    if (this.context === null || this.context.state !== "running" || this.settings.muted) return;
+    const at = this.context.currentTime;
+    this.tone(210, 72, at, 0.09, 0.12, "triangle");
+    this.noiseBurst(at, 0.07, 0.08, 1_600, "bandpass");
+  }
+
+  /** Magnetic click + electric zip when a recovered car snaps back onto the copper slot. */
+  playReslotSnap(): void {
+    if (this.context === null || this.context.state !== "running" || this.settings.muted) return;
+    const at = this.context.currentTime;
+    this.tone(320, 920, at, 0.08, 0.09, "triangle");
+    this.noiseBurst(at, 0.06, 0.05, 4_200, "highpass");
+  }
+
+  /** GrooveRider Championship trophy / unlock synth fanfare. */
+  playUnlockFanfare(): void {
+    if (this.context === null || this.context.state !== "running" || this.settings.muted) return;
+    const at = this.context.currentTime;
+    for (const [idx, note] of [0, 4, 7, 12, 16, 19, 24].entries()) {
+      const hz = semitonesToHz(note, 261.63);
+      this.tone(hz, hz, at + idx * 0.075, idx === 6 ? 0.55 : 0.18, 0.11, "triangle");
+    }
   }
 
   dispose(): void {
@@ -403,18 +477,38 @@ export class RaceAudio {
     }
     while (this.nextNoteTime < context.currentTime + SCHEDULE_AHEAD_SECONDS) {
       if (!this.settings.muted) this.playStep(this.pattern[this.step]!, this.nextNoteTime);
-      this.nextNoteTime += SECONDS_PER_STEP;
+      this.nextNoteTime += this.finalLap ? SECONDS_PER_STEP * 0.91 : SECONDS_PER_STEP;
       this.step += 1;
       if (this.step >= STEPS_PER_BAR) { this.step = 0; this.bar += 1; this.pattern = breakbeatPattern(this.bar); }
     }
   }
 
   private playStep(step: PatternStep, at: number): void {
+    // 16-bar GrooveRider big-beat chord progression + room-themed groove voices layered over breakbeatPattern!
+    const phrase = Math.floor((this.bar % 16) / 4);
+    const progressions = {
+      funk: [0, 5, 3, 7],
+      electro: [0, 3, 7, 10],
+      garage: [0, 2, 5, 7],
+    } as const;
+    const rootShift = progressions[this.trackTheme][phrase]!;
     if (step.kick) this.kick(at);
     if (step.snare) this.snare(at);
+    // Energetic snare-roll fill on the final beat of every 4th bar
+    if (this.bar % 4 === 3 && (this.step === 13 || this.step === 14 || this.step === 15)) this.snare(at);
     if (step.hat) this.hat(at, step.hatOpen);
-    if (step.bass !== null) this.bass(at, step.bass);
-    if (step.stab !== null) this.stab(at, step.stab);
+    if (step.bass !== null) this.bass(at, step.bass + rootShift);
+    if (step.stab !== null) this.stab(at, step.stab + rootShift);
+    // Room-specific funky clavinet / acid arpeggio / garage lead hook!
+    if (this.trackTheme === "funk" && (this.step === 2 || this.step === 6 || this.step === 14)) {
+      const hz = semitonesToHz(12 + rootShift + (this.step === 14 ? 7 : 3), ROOT_HZ * 2);
+      this.tone(hz, hz * 1.01, at, 0.08, 0.04, "sawtooth");
+    } else if (this.trackTheme === "electro" && (this.step % 4 === 2 || this.finalLap && this.step % 2 === 1)) {
+      const hz = semitonesToHz(15 + rootShift + (this.step % 8), ROOT_HZ * 2);
+      this.tone(hz, hz * 1.05, at, 0.09, 0.038, "square");
+    } else if ((phrase >= 2 || this.finalLap) && (this.step === 2 || this.step === 10)) {
+      this.tone(semitonesToHz(19 + rootShift, ROOT_HZ * 2), semitonesToHz(24 + rootShift, ROOT_HZ * 2), at, 0.11, 0.045, "triangle");
+    }
   }
 
   private kick(at: number): void {

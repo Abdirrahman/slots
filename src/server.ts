@@ -151,6 +151,10 @@ export function createGameServer(options: GameServerOptions = {}): GameServer {
       room.acceptInput(playerId, connection.generation!, command);
       return;
     }
+    if (command.type === "set_paused") {
+      if (room.setPaused(playerId, command.paused)) broadcast(room);
+      return;
+    }
     if (command.configuration !== undefined && command.configuration.rules !== room.snapshot(playerId).configuration.rules) throw new Error("Rematch must retain its rules preset");
     if (!room.rematch(playerId, command.raceId)) throw new Error("Only the Host can rematch current Results");
     if (command.configuration !== undefined) {

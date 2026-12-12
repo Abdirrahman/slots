@@ -74,11 +74,17 @@ class RibbonTrail {
       this.sideVec.length = 0;
     }
 
-    this.history.unshift(point.clone());
-    this.sideVec.unshift(side.clone());
-    if (this.history.length > TRAIL_SEGMENTS) {
-      this.history.pop();
-      this.sideVec.pop();
+    // Distance-sampled trail vertices eliminate jagged spikes when framerate varies or cars slow down
+    if (this.history.length === 0 || this.history[0]!.distanceToSquared(point) >= 0.0625) {
+      this.history.unshift(point.clone());
+      this.sideVec.unshift(side.clone());
+      if (this.history.length > TRAIL_SEGMENTS) {
+        this.history.pop();
+        this.sideVec.pop();
+      }
+    } else if (this.history.length > 0) {
+      this.history[0]!.copy(point);
+      this.sideVec[0]!.copy(side);
     }
 
     if (this.history.length < 2 || this.activeAlpha < 0.008) {
@@ -153,7 +159,7 @@ export function createRaceVfx(scene: THREE.Scene) {
         vColor = color;
         vFade = fade;
         vec4 p = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = clamp(size * 225.0 * pixelRatio / max(1.0, -p.z), 1.0, 46.0);
+        gl_PointSize = clamp(size * 135.0 * pixelRatio / max(1.6, -p.z), 1.0, 20.0);
         gl_Position = projectionMatrix * p;
       }`,
     fragmentShader: `
@@ -163,7 +169,7 @@ export function createRaceVfx(scene: THREE.Scene) {
         float r = length(gl_PointCoord - 0.5) * 2.0;
         float d = clamp(1.0 - r, 0.0, 1.0);
         if (d <= 0.002) discard;
-        float glow = d * d;
+        float glow = d * d * d * 0.88;
         gl_FragColor = vec4(vColor, glow * vFade);
       }`,
   });
@@ -195,6 +201,24 @@ export function createRaceVfx(scene: THREE.Scene) {
     line.visible = false;
     scene.add(line);
     return { line, pos, mat: m, segs };
+  });
+
+  // Crackling 3D Tesla Lightning Bolts for telegraphed Rail Zaps (3 pooled jagged electric arcs)
+  const zapBolts = Array.from({ length: 3 }, () => {
+    const segs = 22;
+    const pos = new Float32Array(segs * 3);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    const m = new THREE.LineBasicMaterial({
+      color: 0xd094ff, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const line = new THREE.Line(g, m);
+    line.frustumCulled = false;
+    line.renderOrder = 5;
+    line.visible = false;
+    scene.add(line);
+    return { line, pos, mat: m, segs, fromId: "", toId: "", ttl: 0, maxTtl: 0.42 };
   });
 
   function emit(
@@ -384,25 +408,88 @@ export function createRaceVfx(scene: THREE.Scene) {
       }
       trails.clear();
       for (const item of slipstreamLines) item.line.visible = false;
+      for (const bolt of zapBolts) { bolt.ttl = 0; bolt.line.visible = false; }
+    },
+
+    /** Fires a crackling 3D Tesla lightning bolt arcing along the rails from attacker to target. */
+    fireZapBolt(fromId: string, toId: string, reduced: boolean) {
+      if (reduced) return;
+      const slot = zapBolts.find((b) => b.ttl <= 0) ?? zapBolts[0]!;
+      slot.fromId = fromId;
+      slot.toId = toId;
+      slot.ttl = slot.maxTtl;
+      slot.line.visible = true;
+    },
+
+    updateZapBolts(meshes: ReadonlyMap<string, THREE.Group>, seconds: number, elapsedSeconds: number) {
+      for (const bolt of zapBolts) {
+        if (bolt.ttl <= 0) { bolt.line.visible = false; continue; }
+        bolt.ttl = Math.max(0, bolt.ttl - seconds);
+        const fromMesh = meshes.get(bolt.fromId);
+        const toMesh = meshes.get(bolt.toId);
+        if (fromMesh === undefined || toMesh === undefined || bolt.ttl <= 0) {
+          bolt.line.visible = false;
+          continue;
+        }
+        const progress = 1 - bolt.ttl / bolt.maxTtl;
+        const headFrac = Math.min(1, progress * 1.35);
+        for (let s = 0; s < bolt.segs; s++) {
+          const u = (s / (bolt.segs - 1)) * headFrac;
+          const jitter = Math.sin(u * Math.PI) * 0.42;
+          const x = THREE.MathUtils.lerp(fromMesh.position.x, toMesh.position.x, u)
+            + Math.sin(s * 3.7 + elapsedSeconds * 65) * jitter;
+          const y = THREE.MathUtils.lerp(fromMesh.position.y + 0.35, toMesh.position.y + 0.35, u)
+            + Math.abs(Math.cos(s * 4.3 - elapsedSeconds * 58)) * jitter * 0.7;
+          const z = THREE.MathUtils.lerp(fromMesh.position.z, toMesh.position.z, u)
+            + Math.cos(s * 2.9 + elapsedSeconds * 70) * jitter;
+          bolt.pos[s * 3] = x;
+          bolt.pos[s * 3 + 1] = y;
+          bolt.pos[s * 3 + 2] = z;
+        }
+        bolt.line.geometry.attributes.position!.needsUpdate = true;
+        bolt.mat.color.setHex(progress > 0.65 ? 0xffe478 : 0xc588ff);
+        bolt.mat.opacity = Math.min(1, (bolt.ttl / bolt.maxTtl) * 1.4);
+        bolt.line.visible = true;
+      }
+    },
+
+    /** Emits molten sparks and smoke off a tumbling wrecked car or magnetic slot bounce. */
+    wreckSparks(at: THREE.Vector3, heavy: boolean, reduced: boolean) {
+      if (reduced) return;
+      const n = heavy ? 28 : 6;
+      for (let i = 0; i < n; i++) {
+        emit(
+          at,
+          i % 4 === 0 ? 0xffffff : i % 3 === 0 ? 0xff622e : 0xffbe42,
+          heavy ? 7.6 : 4.2,
+          heavy ? 0.14 : 0.09,
+          0.32 + Math.random() * 0.32,
+          6.8,
+          2.6,
+        );
+      }
+      if (heavy) {
+        for (let s = 0; s < 8; s++) {
+          emit(at, 0x9aa6b2, 2.4, 0.34, 0.55, -0.9, 0.75);
+        }
+      }
     },
 
     burst(source: THREE.Object3D, effect: VisualEffect, reduced: boolean) {
       if (reduced || effect === "ring" || effect === "banner") return;
       const impact = ["sparks", "impact", "hazard-hit", "bump", "side-barge"].includes(effect);
-      const countBurst = impact ? 42 : effect === "launch-boost" || effect === "shield-deflect" || effect === "lane-locked" ? 32 : 22;
+      const countBurst = impact ? 48 : effect === "stunt-bonus" || effect === "launch-boost" || effect === "shield-deflect" || effect === "lane-locked" || effect === "zap-fired" ? 36 : 24;
       const color = impact
-        ? (effect === "side-barge" ? 0xffbd42 : 0xffa638)
-        : effect === "shield-pop" || effect === "shield-deflect" || effect === "jump"
+        ? (effect === "side-barge" ? 0xffbd42 : 0xff7b2e)
+        : effect === "shield-pop" || effect === "shield-deflect" || effect === "jump" || effect === "zap-dodged"
           ? 0x5ae2ff
-          : effect === "lane-locked"
-            ? 0xc084ff
+          : effect === "lane-locked" || effect === "zap-fired"
+            ? 0xc88cff
             : effect === "slingshot" || effect === "strip-boost"
               ? 0x52f7cb
-              : effect === "apex-exit"
-                ? 0xffcf4a
-                : effect === "launch-boost"
-                  ? 0xffe478
-                  : 0x7ceeff;
+              : effect === "stunt-bonus" || effect === "apex-exit" || effect === "launch-boost"
+                ? 0xffd84d
+                : 0x7ceeff;
       for (let i = 0; i < countBurst; i++) {
         point.copy(source.position);
         point.y += 0.35;
@@ -615,17 +702,17 @@ export function buildTrackStrips(track: Track): {
   const materials: Record<TrackStripKind, THREE.MeshBasicMaterial> = {
     boost: new THREE.MeshBasicMaterial({
       map: textures.boost, transparent: true, opacity: 0.92,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
     }),
     magnet: new THREE.MeshBasicMaterial({
       map: textures.magnet, transparent: true, opacity: 0.8,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
     }),
     volt: new THREE.MeshBasicMaterial({
       map: textures.volt, transparent: true, opacity: 0.88,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.FrontSide,
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
     }),
   };

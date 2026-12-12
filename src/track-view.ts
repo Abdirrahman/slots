@@ -363,9 +363,10 @@ function addStuntHardware(group: THREE.Group, track: Track): void {
 
   for (const stunt of stunts) {
     if (stunt.kind === "loop" || stunt.kind === "corkscrew") {
-      // Crisp upright entry & exit neon portal arches ONLY — never hang inverted arches inside loops/corkscrews!
+      // Crisp upright entry neon arch on loops (keeps exit foreground clear of broadside cam!) and entry+exit on corkscrews!
       const glowMat = stunt.kind === "corkscrew" ? corkGlowMat : loopGlowMat;
-      for (const frac of [0.04, 0.96]) {
+      const fracs = stunt.kind === "loop" ? [0.03] : [0.04, 0.96];
+      for (const frac of fracs) {
         const p = stunt.fromProgress + (stunt.toProgress - stunt.fromProgress) * frac;
         const pose = sampleTrackPose(track, p, 1.5);
         if (pose.frame !== undefined && pose.frame.up[1] < 0.35) continue;
@@ -384,17 +385,19 @@ function addStuntHardware(group: THREE.Group, track: Track): void {
         group.add(gate);
       }
     } else if (stunt.kind === "gap") {
-      // True sculpted angled beveled takeoff wedge ramp + subtle low-profile landing apron (zero camera block!)
-      const launchPose = sampleTrackPose(track, stunt.fromProgress + 0.1, 1.5);
+      // Sleek compact beveled takeoff wedge flush BEFORE the drop-off lip (zero overhang hiding the abyss below!)
+      // Rails widened (+0.72) so outer lanes 0 & 3 sit 100% inside the launch rails!
+      const rampWidth = trackSpan + 0.72;
+      const launchPose = sampleTrackPose(track, stunt.fromProgress, 1.5);
       const rampGroup = new THREE.Group();
-      const wedge = new THREE.Mesh(new THREE.BoxGeometry(trackSpan, 0.22, 3.2), rampMat);
-      wedge.rotation.x = -0.22; // Slopes cleanly UPWARD into the open chasm!
-      wedge.position.set(0, 0.28, 0.55);
+      const wedge = new THREE.Mesh(new THREE.BoxGeometry(rampWidth, 0.16, 1.85), rampMat);
+      wedge.rotation.x = -0.17; // Gentle ramp-up ending right at the table drop-off edge!
+      wedge.position.set(0, 0.16, -0.82);
       wedge.castShadow = true;
-      for (const sx of [-trackSpan * 0.49, trackSpan * 0.49]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.36, 3.3), sideRailMat);
-        rail.rotation.x = -0.22;
-        rail.position.set(sx, 0.38, 0.55);
+      for (const sx of [-rampWidth * 0.5, rampWidth * 0.5]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.3, 1.92), sideRailMat);
+        rail.rotation.x = -0.17;
+        rail.position.set(sx, 0.24, -0.82);
         rampGroup.add(rail);
       }
       rampGroup.add(wedge);
@@ -420,10 +423,10 @@ function addStuntHardware(group: THREE.Group, track: Track): void {
           roughness: 0.25,
         });
         for (const side of [-1, 1] as const) {
-          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.72, 8), sideRailMat);
-          post.position.set(side * (trackSpan * 0.51), 0.36, 0);
-          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), beaconMat);
-          cap.position.set(side * (trackSpan * 0.51), 0.78, 0);
+          const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.68, 8), sideRailMat);
+          post.position.set(side * (rampWidth * 0.5 + 0.06), 0.34, 0);
+          const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), beaconMat);
+          cap.position.set(side * (rampWidth * 0.5 + 0.06), 0.74, 0);
           postGroup.add(post, cap);
         }
         placeOnSurface(postGroup, edgePose, 0);

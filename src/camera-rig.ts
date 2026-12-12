@@ -104,10 +104,10 @@ export class RaceCameraRig {
   ): void {
     this.restoreOccluded();
     camera.up.set(0, 1, 0);
-    // Sample preview car at progress 14 (well clear of start/finish gantry at 0!)
-    const pose = sampleTrackPose(track, 14, 1);
-    const orbit = reducedMotion ? 0 : Math.sin(cinematicSeconds * 0.22) * 0.22;
-    const angle = pose.heading + 0.62 + orbit;
+    // Sample preview car at progress 20 angled away from the start/finish gantry so zero black posts cut the backdrop!
+    const pose = sampleTrackPose(track, 20, 1);
+    const orbit = reducedMotion ? 0 : Math.sin(cinematicSeconds * 0.22) * 0.16;
+    const angle = pose.heading - 0.56 + orbit;
     camera.fov = 40;
     camera.position.set(
       pose.x + Math.sin(angle) * 4.75,
@@ -250,16 +250,16 @@ export class RaceCameraRig {
         stuntLook.copy(cork.lookAt);
         targetCamUp.lerp(cork.up, this.stuntBlend).normalize();
       } else {
-        // Broadside perpendicular loop panorama out in open room space — frames the FULL 360° non-intersecting loop!
+        // Tighter broadside loop panorama out in open room space — keeps all 4 cars large, sharp & framed inside the 360° loop!
         const loopSide = new THREE.Vector3(left.x, 0, left.z);
         if (loopSide.lengthSq() < 0.01) loopSide.set(0, 0, 1);
         loopSide.normalize();
         const toCenterDot = -focusTarget.x * loopSide.x - focusTarget.z * loopSide.z;
         const sideSign = toCenterDot >= 0 ? 1 : -1;
         stuntPos.set(
-          focusTarget.x + loopSide.x * sideSign * 17.5,
-          THREE.MathUtils.clamp(focusTarget.y * 0.45 + 5.0, 4.8, 11.4),
-          focusTarget.z + loopSide.z * sideSign * 17.5,
+          focusTarget.x + loopSide.x * sideSign * 13.4,
+          THREE.MathUtils.clamp(focusTarget.y * 0.45 + 4.3, 4.2, 10.4),
+          focusTarget.z + loopSide.z * sideSign * 13.4,
         );
         stuntLook.set(focusTarget.x, focusTarget.y + 0.35, focusTarget.z);
       }
@@ -291,35 +291,35 @@ export class RaceCameraRig {
       for (const s of stuntsForTrack(track)) {
         if (s.kind !== "gap") continue;
         const dist = ((s.fromProgress - followedCar.progress) % track.length + track.length) % track.length;
-        if (dist > 0 && dist < 5) { nearGap = true; break; }
+        if (dist > 0 && dist < 2.4) { nearGap = true; break; }
       }
     }
     this.smoothGapBlend = THREE.MathUtils.lerp(
       this.smoothGapBlend,
       nearGap ? 1 : 0,
-      reducedMotion ? 1 : 1 - Math.exp(-(nearGap ? 11 : 6) * frameSeconds),
+      reducedMotion ? 1 : 1 - Math.exp(-(nearGap ? 12 : 6.5) * frameSeconds),
     );
 
     if (cameraMode === 0) {
-      // Mode 0 (DEFAULT): Punchy low Arcade Hero Chase; elevates into high 3/4 open-abyss view over chasm jumps!
+      // Mode 0 (DEFAULT): Punchy low Arcade Hero Chase; sweeps to a dramatic high side-3/4 angle across open chasm voids!
       const fwdX = Math.sin(followedPose.heading);
       const fwdZ = Math.cos(followedPose.heading);
       const rightX = Math.cos(followedPose.heading);
       const rightZ = -Math.sin(followedPose.heading);
       const toInterior = -followedPose.x * rightX - followedPose.z * rightZ;
       const chasmSideSign = toInterior >= 0 ? 1 : -1;
-      const dist = THREE.MathUtils.lerp(3.9 + this.smoothBoostPullback * 0.7, 3.05, this.smoothGapBlend);
-      const height = THREE.MathUtils.lerp(1.62, 3.25, this.smoothGapBlend);
-      const sideOffset = chasmSideSign * 2.75 * this.smoothGapBlend;
+      const dist = THREE.MathUtils.lerp(3.9 + this.smoothBoostPullback * 0.7, 1.45, this.smoothGapBlend);
+      const height = THREE.MathUtils.lerp(1.62, 3.1, this.smoothGapBlend);
+      const sideOffset = chasmSideSign * 5.0 * this.smoothGapBlend;
       const desiredPos = new THREE.Vector3(
         followedPose.x - fwdX * dist + rightX * sideOffset + Math.sin(frameAt / 37) * shake,
         followedPose.y + height + Math.sin(frameAt / 29) * shake,
         followedPose.z - fwdZ * dist + rightZ * sideOffset + Math.cos(frameAt / 41) * shake,
       );
-      camera.position.lerp(desiredPos, reducedMotion ? 1 : 1 - Math.exp(-14 * frameSeconds));
-      const lookX = THREE.MathUtils.lerp(aheadPose.x, focusTarget.x + fwdX * 4.5, this.smoothGapBlend);
-      const lookY = THREE.MathUtils.lerp(aheadPose.y + 0.58, Math.min(aheadPose.y, focusTarget.y) - 0.45, this.smoothGapBlend);
-      const lookZ = THREE.MathUtils.lerp(aheadPose.z, focusTarget.z + fwdZ * 4.5, this.smoothGapBlend);
+      camera.position.lerp(desiredPos, reducedMotion ? 1 : 1 - Math.exp(-15 * frameSeconds));
+      const lookX = THREE.MathUtils.lerp(aheadPose.x, focusTarget.x + fwdX * 3.4, this.smoothGapBlend);
+      const lookY = THREE.MathUtils.lerp(aheadPose.y + 0.58, Math.min(aheadPose.y, focusTarget.y) - 0.85, this.smoothGapBlend);
+      const lookZ = THREE.MathUtils.lerp(aheadPose.z, focusTarget.z + fwdZ * 3.4, this.smoothGapBlend);
       camera.lookAt(lookX, lookY, lookZ);
     } else if (cameraMode === 1) {
       // Mode 1: Ultra-low Bumper asphalt-skimming speed cam
@@ -435,7 +435,8 @@ export class RaceCameraRig {
           const mat = mesh.material.clone();
           this.occluded.set(mesh, { material: mesh.material, origTransparent: mesh.material.transparent, origOpacity: mesh.material.opacity });
           mat.transparent = true;
-          mat.opacity = 0.14;
+          mat.opacity = 0.04;
+          mat.depthWrite = false;
           mesh.material = mat;
         }
       }

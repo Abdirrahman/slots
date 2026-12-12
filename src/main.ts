@@ -1108,8 +1108,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
     }
     const asset = RACING_CAR_ASSETS.find((candidate) => candidate.id === selectedCarAssetId)!;
     targetStage.previewCar = buildEnhancedCar(asset, carModels.get(asset.id)!);
-    // Position preview car cleanly past start/finish gantry at progress 14 so no gantry pillar cuts the hero shot!
-    placeOnSurface(targetStage.previewCar, sampleTrackPose(targetStage.track, 14, 1), PROVISIONAL_PRESENTATION.trackSurfaceY);
+    // Position preview car cleanly past start/finish gantry at progress 20 so zero gantry pillars cut the garage backdrop!
+    placeOnSurface(targetStage.previewCar, sampleTrackPose(targetStage.track, 20, 1), PROVISIONAL_PRESENTATION.trackSurfaceY);
     updatePreviewCarLighting(targetStage.previewCar, targetStage.atmosphere.headlightStrength() * 0.45);
     targetStage.scene.add(targetStage.previewCar);
   }
@@ -1369,7 +1369,19 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
                   1.14,
                 );
                 chasmFrac = gapInfo.fraction;
-                chasmLift = Math.min(1.9, Math.sin(gapInfo.fraction * Math.PI) * (gapInfo.stunt.peakLift ?? 1.65) * launchScale);
+                chasmLift = Math.min(1.85, 0.34 * (1 - gapInfo.fraction) + Math.sin(gapInfo.fraction * Math.PI) * (gapInfo.stunt.peakLift ?? 1.45) * launchScale);
+              } else {
+                // Smooth pre-launch ramp climb across [-1.75 .. 0] before gap lip so car noses ride ON TOP of the wedge (zero clipping!)
+                for (const s of stuntsForTrack(race.track)) {
+                  if (s.kind !== "gap") continue;
+                  const distToLip = ((s.fromProgress - carState.progress) % race.track.length + race.track.length) % race.track.length;
+                  if (distToLip > 0 && distToLip <= 1.75) {
+                    const rampFrac = (1.75 - distToLip) / 1.75;
+                    chasmLift = rampFrac * 0.34;
+                    chasmFrac = 0.08;
+                    break;
+                  }
+                }
               }
             }
           }
@@ -1631,7 +1643,8 @@ function updateUi(): void {
     const name = player?.name ?? (botIdx >= 0 ? RIVAL_CALLSIGNS[botIdx % RIVAL_CALLSIGNS.length]! : "Racer");
     const place = document.createElement("b"); place.textContent = String(standing.position).padStart(2, "0");
     const label = document.createElement("span"); label.textContent = standing.carId === message.localPlayerId ? "You" : name;
-    const gap = document.createElement("small"); gap.textContent = standing.position === 1 ? "LEAD" : formatGap(standing.gapToLeader, localCarState?.speed ?? 0);
+    const refSpeed = Math.max(localCarState?.speed ?? 0, (localCarState?.profile.topSpeedPerSecond ?? 18) * 0.72);
+    const gap = document.createElement("small"); gap.textContent = standing.position === 1 ? "LEAD" : formatGap(standing.gapToLeader, refSpeed);
     item.append(place, label, gap); return item;
   }));
 
@@ -1786,7 +1799,7 @@ function refreshCareerUi(): void {
     cupResumeButton.hidden = true;
   }
   if (career.completedTiers.length >= 3) {
-    requiredElement("garage-title", HTMLElement).textContent = "GrooveRider Grand Champion.";
+    requiredElement("garage-title", HTMLElement).textContent = "Grand Prix Champion.";
   } else if (career.completedTiers.length > 0 || readLocal("slots:dining-cup-winner") === "1") {
     requiredElement("garage-title", HTMLElement).textContent = "Championship winner.";
   }
@@ -2100,8 +2113,9 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   const behind = standings.find((standing) => standing.position === (mine?.position ?? 0) + 1);
   const ordinals = ["1ST", "2ND", "3RD", "4TH"] as const;
   positionValue.textContent = mine === undefined ? "—" : (ordinals[mine.position - 1] ?? `${mine.position}TH`);
-  gapAheadValue.textContent = formatGap(mine?.gapToAhead ?? null, localCarState.speed);
-  gapBehindValue.textContent = formatGap(behind === undefined ? null : behind.gapToAhead, localCarState.speed);
+  const gapSpeed = Math.max(localCarState.speed, localCarState.profile.topSpeedPerSecond * 0.72);
+  gapAheadValue.textContent = formatGap(mine?.gapToAhead ?? null, gapSpeed);
+  gapBehindValue.textContent = formatGap(behind === undefined ? null : behind.gapToAhead, gapSpeed);
 
   boostValue.textContent = `${localCarState.boostCharges} / ${boostMax}`;
   boostMeter.dataset.charges = String(localCarState.boostCharges);
@@ -2124,8 +2138,9 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
 
   zapIncomingWarning.hidden = !incomingZap;
   const lockTicks = localCarState.laneLockTicks ?? 0;
-  laneLockWarning.hidden = lockTicks <= 0;
-  if (lockTicks > 0) {
+  const alreadyAirborne = (localCarState.jumpTicks ?? 0) > 0 || (localCarState.gapAirTicks ?? 0) > 0;
+  laneLockWarning.hidden = lockTicks <= 0 || alreadyAirborne;
+  if (lockTicks > 0 && !alreadyAirborne) {
     laneLockWarning.textContent = `LANE LOCKED · ${(lockTicks * TICK_SECONDS).toFixed(1)}s (SHIFT TO JUMP!)`;
   }
   deslotWarning.hidden = localCarState.deslotPressure <= 0;
@@ -2133,8 +2148,8 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
 
 function formatGap(progressGap: number | null, speed: number): string {
   if (progressGap === null || progressGap < 0) return "—";
-  if (speed <= 0) return `${progressGap.toFixed(1)}u`;
-  return `${(progressGap / speed).toFixed(2)}s`;
+  const effectiveSpeed = Math.max(speed, 12.5);
+  return `${(progressGap / effectiveSpeed).toFixed(2)}s`;
 }
 
 function clearLocalInput(): void {

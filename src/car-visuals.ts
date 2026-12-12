@@ -400,24 +400,29 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
   boostCore.visible = false;
   car.add(boostCore);
 
-  // High-visibility floating arcade chevron + halo above the player's car during wide broadside 360° loop panoramas!
-  // Uses depthTest: false + renderOrder: 12 so your car NEVER hides behind an adjacent rival in packed 4-car loops!
+  // High-visibility floating arcade chevron + contrast dark backing rim above the player's car during broadside loops!
   const playerBeacon = new THREE.Group();
   playerBeacon.name = "player-beacon-effect";
+  const beaconOutline = new THREE.Mesh(
+    new THREE.ConeGeometry(0.45, 0.68, 4),
+    new THREE.MeshBasicMaterial({ color: 0x081524, transparent: true, opacity: 0.9, depthTest: false, depthWrite: false }),
+  );
+  beaconOutline.rotation.x = Math.PI;
+  beaconOutline.renderOrder = 11;
   const beaconCone = new THREE.Mesh(
-    new THREE.ConeGeometry(0.36, 0.56, 4),
-    new THREE.MeshBasicMaterial({ color: 0xffe45c, transparent: true, opacity: 0.96, depthTest: false, depthWrite: false }),
+    new THREE.ConeGeometry(0.35, 0.54, 4),
+    new THREE.MeshBasicMaterial({ color: 0xffe45c, transparent: true, opacity: 0.98, depthTest: false, depthWrite: false }),
   );
   beaconCone.rotation.x = Math.PI;
   beaconCone.renderOrder = 12;
   const beaconRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.46, 0.055, 6, 18),
-    new THREE.MeshBasicMaterial({ color: 0x5eeeff, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false }),
+    new THREE.TorusGeometry(0.46, 0.06, 6, 18),
+    new THREE.MeshBasicMaterial({ color: 0x5eeeff, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false }),
   );
   beaconRing.rotation.x = Math.PI / 2;
   beaconRing.position.y = 0.22;
   beaconRing.renderOrder = 12;
-  playerBeacon.add(beaconCone, beaconRing);
+  playerBeacon.add(beaconOutline, beaconCone, beaconRing);
   playerBeacon.position.set(0, 2.05, 0);
   playerBeacon.visible = false;
   car.add(playerBeacon);

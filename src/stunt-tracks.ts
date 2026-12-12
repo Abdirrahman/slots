@@ -369,7 +369,6 @@ export const DINING_LOOP_TRACK: VersionedTrack = Object.freeze({
     Object.freeze({ id: "dl-haz-d", progress: 328, allowedLanes: Object.freeze([0, 1, 2, 3] as const) }),
   ]),
   corners: Object.freeze([
-    Object.freeze({ id: "dl-corner-preloop", fromProgress: 22, toProgress: 39, laneSpeedLimits: Object.freeze([15.2, 14.0, 12.8, 11.4] as const) }),
     Object.freeze({ id: "dl-corner-climb", fromProgress: 122, toProgress: 158, laneSpeedLimits: Object.freeze([14.8, 13.8, 12.6, 11.4] as const) }),
     Object.freeze({ id: "dl-corner-drop", fromProgress: 266, toProgress: 288, laneSpeedLimits: Object.freeze([15.0, 13.8, 12.6, 11.4] as const) }),
     Object.freeze({ id: "dl-corner-bowl", fromProgress: 292, toProgress: 326, laneSpeedLimits: Object.freeze([14.8, 13.6, 12.4, 11.0] as const) }),
@@ -486,7 +485,6 @@ export const KITCHEN_BLITZ_TRACK: VersionedTrack = Object.freeze({
     Object.freeze({ id: "kt-haz-d", progress: 322, allowedLanes: Object.freeze([0, 1, 2, 3] as const) }),
   ]),
   corners: Object.freeze([
-    Object.freeze({ id: "kt-corner-preloop", fromProgress: 16, toProgress: 33, laneSpeedLimits: Object.freeze([15.0, 13.8, 12.6, 11.2] as const) }),
     Object.freeze({ id: "kt-corner-climb", fromProgress: 114, toProgress: 150, laneSpeedLimits: Object.freeze([14.4, 13.4, 12.2, 11.0] as const) }),
     Object.freeze({ id: "kt-corner-mug", fromProgress: 166, toProgress: 192, laneSpeedLimits: Object.freeze([11.0, 12.2, 13.4, 14.6] as const) }),
     Object.freeze({ id: "kt-corner-drop", fromProgress: 266, toProgress: 308, laneSpeedLimits: Object.freeze([14.8, 13.6, 12.2, 10.8] as const) }),

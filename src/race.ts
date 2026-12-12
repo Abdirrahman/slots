@@ -714,16 +714,16 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
     speed = Math.max(gapLaunchSpeed * 0.88, car.speed * 0.996);
   }
 
-  // Real vertical-loop gravity: climbing up a 360° loop pulls speed back (so slow inside-lane entries can
-  // genuinely stall even with Auto-Assist unless you take the fast outer line or hit the launch Boost Strip!),
-  // while plunging down the backside whips you out with extra speed!
+  // Physically consistent quadratic vertical-loop gravity (KE scales as v², so climbing drag scales as voltScale²!):
+  // Full-throttle & Launch Boost Strip entries rocket cleanly upside-down across 3V, 6V, AND 9V,
+  // while slow / lifted / crash-recovery entries genuinely stall and de-slot at the inverted apex!
   if (dynamicRules && !car.ghost) {
     const activeLoop = stuntAt(race.track, car.progress);
     if (activeLoop !== null && (activeLoop.stunt.kind === "loop" || activeLoop.stunt.kind === "corkscrew")) {
       const climbSine = Math.sin(activeLoop.fraction * Math.PI * 2);
       const voltScale = car.profile.topSpeedPerSecond / 18;
-      const baseGravity = (activeLoop.stunt.kind === "loop" ? 15.5 : 11.5) * voltScale;
-      const dragScale = climbSine > 0 && (boosting || slingshotting) ? 0.38 : 1;
+      const baseGravity = (activeLoop.stunt.kind === "loop" ? 10.8 : 8.2) * voltScale * voltScale;
+      const dragScale = climbSine > 0 && (boosting || slingshotting) ? 0.35 : 1;
       speed = clamp(speed - climbSine * baseGravity * dragScale * TICK_SECONDS, 0, unrestricted * 1.12);
     }
   }
@@ -1797,22 +1797,31 @@ export function applyLaunchBoosts(
   return { state: { ...state, cars }, events };
 }
 
+export const CAR_PROFILES: Readonly<Record<string, readonly [number, number, number, number]>> = Object.freeze({
+  "r2-car-club": Object.freeze([9.0, 18.0, 17.0, 6] as const),
+  "r2-car-muscle": Object.freeze([7.5, 19.0, 14.0, 8] as const),
+  "r2-car-prototype": Object.freeze([10.0, 17.5, 17.0, 5] as const),
+  "r2-car-gt": Object.freeze([8.5, 18.5, 19.0, 6] as const),
+  "toy-car-sport": Object.freeze([9.4, 18.2, 17.5, 5] as const),
+  "toy-car-starter": Object.freeze([8.8, 17.8, 18.5, 6] as const),
+  "toy-car-offroad": Object.freeze([8.2, 18.8, 15.5, 7] as const),
+  "toy-car-family": Object.freeze([8.4, 18.6, 16.5, 7] as const),
+  "class-taxi-84": Object.freeze([8.7, 18.5, 16.0, 6] as const),
+  "class-fire-chief": Object.freeze([8.0, 19.1, 15.0, 7] as const),
+  "class-gulf-68": Object.freeze([9.7, 18.9, 17.4, 5] as const),
+  "class-drift-77": Object.freeze([9.5, 17.9, 18.4, 4] as const),
+  "class-rally-05": Object.freeze([9.2, 18.2, 19.1, 5] as const),
+  "class-viper-99": Object.freeze([7.8, 19.4, 15.4, 7] as const),
+  "class-safari-04": Object.freeze([9.1, 18.3, 17.2, 5] as const),
+  "class-pace-01": Object.freeze([8.9, 18.7, 19.5, 5] as const),
+  "r2-car-muscle-cop": Object.freeze([8.0, 19.1, 15.0, 7] as const),
+  "r2-car-prototype-chrome": Object.freeze([10.1, 17.7, 17.5, 5] as const),
+  "r2-car-gt-neon": Object.freeze([8.9, 18.6, 19.2, 6] as const),
+  "r2-car-club-gold": Object.freeze([9.5, 18.4, 18.0, 6] as const),
+});
+
 export function raceCarProfile(assetId: string, voltage: 3 | 6 | 9 = 6): CarProfile {
-  const profiles: Record<string, readonly [number, number, number, number]> = {
-    "r2-car-club": [9, 18, 17, 6],
-    "r2-car-muscle": [7.5, 19, 14, 8],
-    "r2-car-prototype": [10, 17.5, 17, 5],
-    "r2-car-gt": [8.5, 18.5, 19, 6],
-    "toy-car-sport": [9.4, 18.2, 17.5, 5],
-    "toy-car-starter": [8.8, 17.8, 18.5, 6],
-    "toy-car-offroad": [8.2, 18.8, 15.5, 7],
-    "toy-car-family": [8.4, 18.6, 16.5, 7],
-    "r2-car-muscle-cop": [8.0, 19.1, 15.0, 7],
-    "r2-car-prototype-chrome": [10.1, 17.7, 17.5, 5],
-    "r2-car-gt-neon": [8.9, 18.6, 19.2, 6],
-    "r2-car-club-gold": [9.5, 18.4, 18.0, 6],
-  };
-  const [acceleration, speed, braking, laneTicks] = profiles[assetId] ?? profiles["r2-car-club"]!;
+  const [acceleration, speed, braking, laneTicks] = CAR_PROFILES[assetId] ?? CAR_PROFILES["r2-car-club"]!;
   const scale = voltage === 3 ? 0.78 : voltage === 9 ? 1.22 : 1;
   return { accelerationPerSecondSquared: acceleration * scale, topSpeedPerSecond: speed * scale,
     brakingPerSecondSquared: braking, laneChangeDurationTicks: laneTicks };

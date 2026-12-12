@@ -508,8 +508,20 @@ export function buildDiningLoopRoom(
     room.add(chair);
   }
 
-  // Porcelain dinnerware, wine glasses & fruit bowl on the main table (clear of lanes!)
-  addDiningPlaceSettings(room, 8.32, [[13, 25.4], [25, 25.4], [19, 14.6]], [29, 14.8]);
+  // Woven cream & gold table runner + porcelain dinnerware, wine glasses & fruit bowl flanking the tabletop track!
+  const runnerTex = canvasTex(128, 128, (ctx) => {
+    ctx.fillStyle = "#f2ead8"; ctx.fillRect(0, 0, 128, 128);
+    ctx.fillStyle = "#c89d4a"; ctx.fillRect(0, 8, 128, 6); ctx.fillRect(0, 114, 128, 6);
+    ctx.fillStyle = "#2d6a75"; ctx.fillRect(0, 20, 128, 3); ctx.fillRect(0, 105, 128, 3);
+  }, 4, 1);
+  const tableRunner = new THREE.Mesh(
+    new THREE.BoxGeometry(27.5, 0.06, 11.4),
+    new THREE.MeshStandardMaterial({ map: runnerTex, roughness: 0.86 }),
+  );
+  tableRunner.position.set(19, 8.31, 20);
+  tableRunner.receiveShadow = true;
+  room.add(tableRunner);
+  addDiningPlaceSettings(room, 8.34, [[13, 25.4], [25, 25.4], [19, 14.6]], [29, 14.8]);
 
   // Rich Dining Room sideboard credenza + brass candlesticks + china display cabinet right behind the 360° loop!
   const sideboardBody = new THREE.Mesh(new THREE.BoxGeometry(30, 9.6, 8.5), new THREE.MeshStandardMaterial({ map: shakerCabinetTex("#5b3822", 3, 1), roughness: 0.44 }));
@@ -754,15 +766,15 @@ export function buildBedroomRoom(
   const toeCap = new THREE.Mesh(new THREE.SphereGeometry(2.05, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), soleMat);
   toeCap.position.set(0, 0.9, 3.3);
   sneaker.add(sole, upper, collar, toeCap);
-  sneaker.scale.setScalar(0.68);
-  sneaker.position.set(-4.2, 0, 23.4);
-  sneaker.rotation.y = 0.72;
+  sneaker.scale.setScalar(0.84);
+  sneaker.position.set(-4.0, 0, 20.6);
+  sneaker.rotation.y = 0.52;
   room.add(sneaker);
 
   const blockSpecs: [number, number, number, number, string, string][] = [
-    [-7.5, 1.8, 16.5, 3.6, "#e8543d", "A"],
-    [1.8, 1.7, 24.5, 3.4, "#f4b938", "B"],
-    [2.2, 1.7, 15.2, 3.4, "#3aa874", "C"],
+    [-7.8, 1.8, 16.5, 3.6, "#e8543d", "A"],
+    [0.8, 1.7, 23.2, 3.4, "#f4b938", "B"],
+    [1.6, 1.7, 16.0, 3.4, "#3aa874", "C"],
     [22, 1.8, -36, 3.6, "#468ce0", "G"],
   ];
   for (const [bx, by, bz, s, col, letter] of blockSpecs) {
@@ -990,6 +1002,15 @@ export function buildKitchenRoom(
   backToaster.position.set(21.5, 10.6, -47.0);
   const toastGlow = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 0.9), new THREE.MeshStandardMaterial({ color: 0xffa63b, emissive: 0xff6218, emissiveIntensity: 2.2 }));
   toastGlow.position.set(21.5, 11.74, -47.0);
+  // Colorful countertop spice jars & glowing green-LED microwave clock
+  const jarCols = [0xe04632, 0xf2b532, 0x3fa35d];
+  for (let j = 0; j < jarCols.length; j++) {
+    const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 1.85, 10), new THREE.MeshStandardMaterial({ color: jarCols[j]!, roughness: 0.35 }));
+    jar.position.set(26.5 + j * 1.7, 10.45, -47.2);
+    const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.32, 10), chrome);
+    lid.position.set(26.5 + j * 1.7, 11.5, -47.2);
+    room.add(jar, lid);
+  }
   room.add(ovenBezel, ovenHandle, kettle, kettleHandle, backToaster, toastGlow);
   const rangeHood = new THREE.Mesh(new THREE.ConeGeometry(7.2, 6.5, 4), chrome);
   rangeHood.rotation.y = Math.PI / 4;
@@ -1262,6 +1283,16 @@ export function buildLivingRoom(
   hearth.position.set(-67, 13, -2);
   const mantle = new THREE.Mesh(new THREE.BoxGeometry(12.2, 1.6, 31), walnutMat);
   mantle.position.set(-66.2, 14.8, -2);
+  // Brass mantel clock & glowing warm hearth embers inside the brick fireplace
+  const mantelClock = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 1.6, 18), new THREE.MeshStandardMaterial({ color: 0xdba442, roughness: 0.28, metalness: 0.85 }));
+  mantelClock.rotation.z = Math.PI / 2;
+  mantelClock.position.set(-64.2, 17.6, -2);
+  const clockFace = new THREE.Mesh(new THREE.CircleGeometry(1.75, 18), new THREE.MeshStandardMaterial({ color: 0xfbf4e2, roughness: 0.4 }));
+  clockFace.rotation.y = Math.PI / 2;
+  clockFace.position.set(-63.35, 17.6, -2);
+  const emberGlow = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.8, 8.4), new THREE.MeshStandardMaterial({ color: 0xff9238, emissive: 0xff5a18, emissiveIntensity: 2.2, roughness: 0.5 }));
+  emberGlow.position.set(-61.5, 1.2, -2);
+  room.add(mantelClock, clockFace, emberGlow);
   const firebox = new THREE.Mesh(new THREE.BoxGeometry(3, 10, 14), new THREE.MeshStandardMaterial({ color: 0x161312, roughness: 0.95 }));
   firebox.position.set(-62.5, 5.2, -2);
   const emberMat = new THREE.MeshStandardMaterial({ color: 0xff8828, emissive: 0xff5a18, emissiveIntensity: 2.6, roughness: 0.4 });

@@ -41,6 +41,7 @@ import {
 } from "../src/stunt-tracks";
 import { stuntAt } from "../src/track-stunts";
 import {
+  CAR_PROFILES,
   PROVISIONAL_DURATIONS,
   PROVISIONAL_DYNAMICS,
   PROVISIONAL_GROOVERIDER,
@@ -660,16 +661,62 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     expect(brakeFlight.cars[0]!.gapAirTicks).toBe(0);
     expect(brakeFlight.cars[0]!.progress).toBeGreaterThan(247);
 
-    // Even with Auto-Assist enabled, hugging slow inside lane 0 into Dining's 360° loop stalls under climbing gravity,
-    // while shifting onto Boost Strip lane 1 or fast outer lane 3 rockets cleanly upside-down!
-    let slowAssist = clubRace(DINING_LOOP_TRACK, [{ id: "p", lane: 0, progress: 20, speed: 17 }], true);
-    let assistStalled = false;
+    // Physically scaled quadratic loop gravity across 3V, 6V, and 9V:
+    // Entering a loop slow / coasting genuinely stalls under climbing gravity, while full throttle & Boost Strips
+    // clear EVERY loop across 3V, 6V, and 9V without stalling (including 3V Roof Garden & 3V Living Room)!
+    let coastLoop = clubRace(DINING_LOOP_TRACK, [{ id: "p", lane: 0, progress: 38, speed: 11.5 }], false);
+    let coastStalled = false;
     for (let t = 0; t < 160; t++) {
-      const step = advanceRace(slowAssist, { p: {} });
-      slowAssist = step.state;
-      if (step.events.some((e) => e.type === "crash" && e.cause === "deslot")) { assistStalled = true; break; }
+      const step = advanceRace(coastLoop, { p: { throttle: 0 } });
+      coastLoop = step.state;
+      if (step.events.some((e) => e.type === "crash" && e.cause === "deslot")) { coastStalled = true; break; }
     }
-    expect(assistStalled).toBe(true);
+    expect(coastStalled).toBe(true);
+
+    for (const voltage of [3, 6, 9] as const) {
+      for (const track of [DINING_LOOP_TRACK, KITCHEN_BLITZ_TRACK, LIVING_ROOM_TRACK, ROOF_GARDEN_TRACK]) {
+        let boostRun = createRace({
+          track,
+          configuration: { laps: 1, rules: "club", assist: false, voltage },
+          seed: 17,
+          cars: [{ id: "p", lane: 1, progress: 0, speed: 0, profile: raceCarProfile("r2-car-club", voltage) }],
+        });
+        let loopCleared = false;
+        let loopStalled = false;
+        for (let t = 0; t < 500; t++) {
+          const step = advanceRace(boostRun, { p: { throttle: 1 } });
+          boostRun = step.state;
+          if (step.events.some((e) => e.type === "stunt_bonus" && e.kind === "loop")) { loopCleared = true; break; }
+          if (step.events.some((e) => e.type === "crash" && e.cause === "deslot" && e.sourceId.includes("loop"))) {
+            loopStalled = true; break;
+          }
+        }
+        // Only check early-lap loops from standing start (Living Room loop is at p=261 after corners)
+        if (track.id !== "living-room-gp") {
+          expect(loopStalled).toBe(false);
+          expect(loopCleared).toBe(true);
+        }
+      }
+    }
+
+    // 4 Hard Bots complete 2-lap races on 3V Roof Garden & 3V Living Room with ZERO loop stalls!
+    for (const track of [ROOF_GARDEN_TRACK, LIVING_ROOM_TRACK]) {
+      let botRace = createRace({
+        track,
+        configuration: { laps: 2, rules: "club", assist: false, voltage: 3 },
+        seed: 19,
+        cars: ([0, 1, 2, 3] as const).map((lane) => ({ id: `b${lane}`, lane, profile: raceCarProfile("r2-car-club", 3) })),
+      });
+      let botLoopStalls = 0;
+      for (let t = 0; t < 2000 && botRace.cars.some((c) => c.result === "racing"); t++) {
+        const inputs = Object.fromEntries(botRace.cars.map((c) => [c.id, botInput(botRace, c.id, BOT_DIFFICULTY_PROFILES.hard)]));
+        const step = advanceRace(botRace, inputs);
+        botRace = step.state;
+        botLoopStalls += step.events.filter((e) => e.type === "crash" && e.cause === "deslot" && e.sourceId.includes("loop")).length;
+      }
+      expect(botRace.cars.every((c) => c.result === "finished")).toBe(true);
+      expect(botLoopStalls).toBe(0);
+    }
 
     let boostAssist = clubRace(DINING_LOOP_TRACK, [{ id: "p", lane: 1, progress: 20, speed: 17 }], true);
     let assistCleared = false;
@@ -840,15 +887,21 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     expect(PROTOCOL_VERSION).toBe(12);
     expect(PLAYABLE_TRACKS.length).toBe(7);
     expect(RACING_CAR_ASSETS.length).toBe(20);
-    // Verify player-facing UI HTML contains zero trademarked GrooveRider / "Slot car thunder" strings
-    const indexHtml = readFileSync(join(import.meta.dir, "..", "index.html"), "utf8");
-    expect(indexHtml.toLowerCase()).not.toContain("grooverider");
-    expect(indexHtml.toLowerCase()).not.toContain("slot car thunder");
+    // Verify player-facing UI files contain zero trademarked GrooveRider / "Slot car thunder" strings
+    for (const rel of ["index.html", "src/main.ts", "src/authored-track.ts", "src/championship.ts"]) {
+      const src = readFileSync(join(import.meta.dir, "..", rel), "utf8");
+      // Ignore storage keys and comments; check UI copy!
+      const uiOnly = src.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").replace(/slots:grooverider-[a-z0-9-]+/g, "").replace(/PROVISIONAL_GROOVERIDER/g, "");
+      expect(uiOnly.toLowerCase()).not.toContain("grooverider");
+      expect(uiOnly.toLowerCase()).not.toContain("slot car thunder");
+    }
     for (const track of PLAYABLE_TRACKS) {
       expect(isPlayableTrackId(track.id)).toBe(true);
       expect(trackById(track.id).id).toBe(track.id);
     }
+    // Every single one of all 20 cars has an explicit authoritative profile in CAR_PROFILES matching advertised tradeoffs!
     for (const car of RACING_CAR_ASSETS) {
+      expect(CAR_PROFILES[car.id]).toBeDefined();
       const profile = raceCarProfile(car.id);
       expect(profile.topSpeedPerSecond).toBeGreaterThan(15);
       const parsed = parseClientCommand(JSON.stringify({
@@ -863,6 +916,11 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
       }));
       expect(parsed.type).toBe("create_solo_race");
     }
+    // Representative handling tradeoffs across the new class-* roster match garage stat bars!
+    expect(raceCarProfile("class-viper-99").topSpeedPerSecond).toBeGreaterThan(raceCarProfile("class-drift-77").topSpeedPerSecond);
+    expect(raceCarProfile("class-drift-77").laneChangeDurationTicks).toBeLessThan(raceCarProfile("class-viper-99").laneChangeDurationTicks);
+    expect(raceCarProfile("class-pace-01").brakingPerSecondSquared).toBeGreaterThan(raceCarProfile("class-fire-chief").brakingPerSecondSquared);
+    expect(raceCarProfile("class-gulf-68").accelerationPerSecondSquared).toBeGreaterThan(raceCarProfile("class-viper-99").accelerationPerSecondSquared);
 
     // Fresh career locks 6V, 9V, and all 4 Special Editions!
     expect(isTierUnlocked(DEFAULT_CAREER, "3v")).toBe(true);

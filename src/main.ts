@@ -18,7 +18,7 @@ import {
   buildLivingRoom,
   buildRoofGardenRoom,
 } from "./room-builders";
-import { RaceCameraRig } from "./camera-rig";
+import { isRivalVisibleFromCamera, projectLoopMarker, RaceCameraRig } from "./camera-rig";
 import {
   bannerPaths, cornerAdvice, formatArcadeEventToast, obstacleAdvice, SCALE_KMH_FACTOR, selectPriorityBanner,
   updateSurgeCue, type SurgeCue,
@@ -1739,29 +1739,24 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         });
         updateStartLights(stage.startLights, pair.current.state.phase, pair.current.state.countdownTicksRemaining);
 
-        // Hide any rival car that enters the camera's immediate near-lens bubble (or nearest lane in broadside)
-        // so it never fills a corner of the viewport or masks the player, restoring it seamlessly once clear.
-        const nearRivalClearance = cameraRig.isBroadside() ? 4.6 : 2.35;
+        // Hide rivals that crowd the lens in chase/broadside while keeping all rivals visible in active Bonnet view.
+        const isBroadside = cameraRig.isBroadside();
+        const isBonnetActive = cameraMode === 2 && !reducedMotion.matches && wreckPos === null;
         for (const [id, mesh] of stage.cars.entries()) {
-          mesh.visible = id === followId || mesh.position.distanceTo(camera.position) >= nearRivalClearance;
+          mesh.visible = id === followId || isRivalVisibleFromCamera(camera.position, mesh.position, isBroadside, isBonnetActive);
         }
 
         // Project a world-space point above the followed car's silhouette so the high-contrast YOU marker
         // scales naturally with distance and aspect ratio (desktop & portrait) and hides if behind the lens.
-        const showMarker = cameraRig.isBroadside() && race.cars.length >= 2 && !isResults
+        const showMarker = isBroadside && race.cars.length >= 2 && !isResults
           && followId === pair.current.localPlayerId && !!followedCar && !followedCar.crashRecoveryTicksRemaining
           && followedCar.result === "racing";
         if (showMarker) {
           camera.updateMatrixWorld();
-          const centerWorld = surfaceOffset(followedPose, 0.38);
-          const aboveWorld = centerWorld.clone().addScaledVector(camera.up, 0.92);
-          const centerNdc = centerWorld.project(camera);
-          const aboveNdc = aboveWorld.project(camera);
-          if (centerNdc.z <= 1 && aboveNdc.z <= 1) {
-            const xPct = THREE.MathUtils.clamp((aboveNdc.x * 0.5 + 0.5) * 100, 6, 94);
-            const yPct = THREE.MathUtils.clamp((-aboveNdc.y * 0.5 + 0.5) * 100, 11, 86);
-            loopMarker.style.left = `${xPct.toFixed(2)}%`;
-            loopMarker.style.top = `${yPct.toFixed(2)}%`;
+          const projected = projectLoopMarker(camera, surfaceOffset(followedPose, 0.38));
+          if (projected !== null) {
+            loopMarker.style.left = `${projected.leftPct.toFixed(2)}%`;
+            loopMarker.style.top = `${projected.topPct.toFixed(2)}%`;
             loopMarker.hidden = false;
           } else {
             loopMarker.hidden = true;

@@ -52,6 +52,33 @@ export function computeCorkscrewCameraPose(
 
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
+/** Keep rivals visible right in front of or beside the hood in Bonnet view, while clearing lens-crowding cars in chase/broadside. */
+export function isRivalVisibleFromCamera(
+  cameraPos: THREE.Vector3,
+  rivalPos: THREE.Vector3,
+  isBroadside: boolean,
+  isBonnet: boolean,
+): boolean {
+  if (isBonnet && !isBroadside) return true;
+  const minDistance = isBroadside ? 4.6 : 2.35;
+  return rivalPos.distanceTo(cameraPos) >= minDistance;
+}
+
+/** Project a world-space point above the car into clamped viewport percentages, returning null if behind the camera. */
+export function projectLoopMarker(
+  camera: THREE.PerspectiveCamera,
+  focusWorld: THREE.Vector3,
+  heightOffset = 0.92,
+): { readonly leftPct: number; readonly topPct: number } | null {
+  const centerNdc = focusWorld.clone().project(camera);
+  const aboveNdc = focusWorld.clone().addScaledVector(camera.up, heightOffset).project(camera);
+  if (centerNdc.z > 1 || aboveNdc.z > 1) return null;
+  return {
+    leftPct: clamp((aboveNdc.x * 0.5 + 0.5) * 100, 6, 94),
+    topPct: clamp((-aboveNdc.y * 0.5 + 0.5) * 100, 11, 86),
+  };
+}
+
 /** Dampen camera response in rail coordinates. Never lag behind the moving car in world space. */
 export class RaceCameraRig {
   private lane: number | null = null;

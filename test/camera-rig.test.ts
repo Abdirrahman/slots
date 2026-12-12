@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import { PLAYABLE_TRACKS } from "../src/authored-track";
-import { RaceCameraRig, type CameraRigInput } from "../src/camera-rig";
+import { isRivalVisibleFromCamera, projectLoopMarker, RaceCameraRig, type CameraRigInput } from "../src/camera-rig";
 import { sampleTrackPose } from "../src/presentation";
 import { createRace, PROVISIONAL_CAR_PROFILE, type LaneIndex, type Track } from "../src/race";
 import { DINING_LOOP_TRACK, ROOF_GARDEN_TRACK } from "../src/stunt-tracks";
@@ -263,5 +263,34 @@ describe("moving race camera", () => {
     } finally {
       if (original === undefined) delete globals.document;
     }
+  });
+
+  test("near-lens rival clearance keeps bonnet-cam rivals visible while clearing broadside lens-crowders", () => {
+    const cam = new THREE.Vector3(0, 0.92, 0.55);
+    const bumperAhead = new THREE.Vector3(0, 0.02, 2.0);
+    const wheelToWheel = new THREE.Vector3(1.35, 0.02, 0.55);
+    // Bonnet view must never hide drafting/bumper-contact or wheel-to-wheel rivals
+    expect(isRivalVisibleFromCamera(cam, bumperAhead, false, true)).toBe(true);
+    expect(isRivalVisibleFromCamera(cam, wheelToWheel, false, true)).toBe(true);
+    // Chase view hides cars inside 2.35u and keeps distant cars visible
+    expect(isRivalVisibleFromCamera(cam, bumperAhead, false, false)).toBe(false);
+    expect(isRivalVisibleFromCamera(cam, new THREE.Vector3(0, 0.02, 4.0), false, false)).toBe(true);
+    // Broadside hides outer-lane lens-crowders inside 4.6u and keeps pack cars >= 4.6u visible
+    expect(isRivalVisibleFromCamera(cam, new THREE.Vector3(0, 0.92, 4.5), true, false)).toBe(false);
+    expect(isRivalVisibleFromCamera(cam, new THREE.Vector3(0, 0.92, 6.0), true, false)).toBe(true);
+  });
+
+  test("projectLoopMarker scales in world space and returns null when behind the camera", () => {
+    const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 200);
+    camera.position.set(0, 2, 7);
+    camera.lookAt(0, 2, 0);
+    camera.updateMatrixWorld();
+    const inFront = projectLoopMarker(camera, new THREE.Vector3(0, 2, 0));
+    expect(inFront).not.toBeNull();
+    expect(inFront!.leftPct).toBeCloseTo(50, 1);
+    expect(inFront!.topPct).toBeLessThan(45);
+    expect(inFront!.topPct).toBeGreaterThan(30);
+    // Behind the camera returns null instead of retaining stale screen coordinates
+    expect(projectLoopMarker(camera, new THREE.Vector3(0, 2, 12))).toBeNull();
   });
 });

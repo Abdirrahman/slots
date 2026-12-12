@@ -3,7 +3,7 @@ import {
   PROVISIONAL_CONTACT,
   PROVISIONAL_DYNAMICS,
   PROVISIONAL_GROOVERIDER,
-  automaticSpeedTarget,
+  corneringTarget,
   PROVISIONAL_DURATIONS,
   PROVISIONAL_POWER_UPS,
   PROVISIONAL_SLIPSTREAM,
@@ -76,7 +76,6 @@ export function botInput(
 ): CarInput {
   const car = state.cars.find((candidate) => candidate.id === carId);
   if (car === undefined || car.result !== "racing" || car.crashRecoveryTicksRemaining > 0) return {};
-  const targetSpeed = automaticSpeedTarget(state.track, car, 0, state.configuration.rules !== undefined);
   const modernRules = state.configuration.rules !== undefined;
   const dodgeIncomingZap = modernRules && profile.lineWeight > 0
     && (car.zapIncomingTicks ?? 0) > 0 && (car.zapIncomingTicks ?? 0) <= (profile.defendsLane ? 5 : 3);
@@ -85,32 +84,38 @@ export function botInput(
     && (dodgeIncomingZap
       || (state.track.fixedObstacles ?? []).some((obstacle) => obstacle.lane === car.lane && isAhead(state, car.progress, obstacle.progress, 5.5))
       || state.hazards.some((hazard) => hazard.phase === "active" && hazard.lane === car.lane && isAhead(state, car.progress, hazard.progress, 5.5)));
-  const wantsSideBarge = modernRules && car.boostTicksRemaining === 0
+  // Let the field launch before contesting a slot. Challenge a car at
+  // the door on a decision tick, never shove the whole grid at lights-out.
+  const decisionTick = (state.tick + stablePhase(carId, profile.reactionTicks)) % profile.reactionTicks === 0;
+  const wantsSideBarge = modernRules && decisionTick && state.tick >= 2 * TICKS_PER_SECOND
+    && car.boostTicksRemaining === 0 && car.laneTransition === null && car.speed > car.profile.topSpeedPerSecond * 0.5
     && (car.bargeCooldown ?? 0) === 0 && (car.jumpTicks ?? 0) === 0
-    && (profile.defendsLane || activeCorner(state.track, car.progress) !== null || (state.tick % 9 === 0))
+    && (profile.defendsLane || (profile.lineWeight > 0 && activeCorner(state.track, car.progress) !== null))
     && state.cars.some((other) => other.id !== car.id && other.result === "racing" && !other.ghost
       && other.crashRecoveryTicksRemaining === 0 && (other.jumpTicks ?? 0) === 0
       && other.laneTransition === null && Math.abs(other.lane - car.lane) === 1
-      && cyclicClearance(car.progress, other.progress, state.track.length) <= PROVISIONAL_GROOVERIDER.sideBargeRangeProgress);
+      && isAhead(state, car.progress, other.progress, PROVISIONAL_GROOVERIDER.sideBargeRangeProgress * 0.5));
   const wantsZap = modernRules
     && (car.voltCharge ?? 0) >= PROVISIONAL_GROOVERIDER.voltMax && (car.jumpTicks ?? 0) === 0
     && state.cars.some((other) => other.id !== car.id && other.result === "racing" && !other.ghost
       && other.crashRecoveryTicksRemaining === 0 && (other.jumpTicks ?? 0) === 0
       && isAhead(state, car.progress, other.progress, PROVISIONAL_GROOVERIDER.railZapRangeProgress - 2));
   const drive: CarInput = !modernRules ? {} : {
-    throttle: 1, brake: car.speed > targetSpeed * (profile === BOT_DIFFICULTY_PROFILES.easy ? 1.18 : profile === BOT_DIFFICULTY_PROFILES.hard ? 1.06 : 1.025),
+    ...driveBend(state, car, profile),
     ...(car.shieldCharges && car.shieldTicksRemaining === 0 && state.hazards.some((hazard) => hazard.lane === car.lane && isAhead(state, car.progress, hazard.progress, 16)) ? { useShield: true } : {}),
     ...(car.mineCharges && isDefending(state, car) ? { useMine: true } : {}),
     ...((car.boostTicksRemaining > 0 && car.bargeCooldown === 0 && state.cars.some((other) => other.id !== car.id && other.lane === car.lane && isAhead(state, car.progress, other.progress, 5))) || wantsSideBarge ? { barge: true } : {}),
     ...(wantsJump ? { jump: true } : {}),
     ...(wantsZap ? { zap: true } : {}),
   };
-  if ((state.tick + stablePhase(carId, profile.reactionTicks)) % profile.reactionTicks !== 0) return drive;
+  if (!decisionTick || drive.barge || drive.jump) return drive;
 
   const useBoost = wantsBoost(state, car, profile);
   // A Bot waits for an active transition to finish before asking for another Lane change,
   // but spending a charge is independent of what its Lane is doing.
-  if (car.laneTransition !== null) return { ...drive, ...(useBoost ? { useBoost: true } : {}) };
+  if (car.laneTransition !== null || (car.laneLockTicks ?? 0) > 0 || (car.gapAirTicks ?? 0) > 0 || (car.jumpTicks ?? 0) > 0) {
+    return { ...drive, ...(useBoost ? { useBoost: true } : {}) };
+  }
 
   const lanes = [car.lane, car.lane - 1, car.lane + 1]
     .filter((lane): lane is LaneIndex => lane >= 0 && lane <= 3)
@@ -121,6 +126,19 @@ export function botInput(
     ...(target === car.lane ? {} : { laneChange: target > car.lane ? 1 : -1 }),
     ...(useBoost ? { useBoost: true } : {}),
   };
+}
+
+/** Feed in partial power through a turn instead of alternating full brake
+ * and full throttle. The fastest rivals spend a little of the grip margin,
+ * then settle as soon as pressure starts building. */
+function driveBend(state: RaceState, car: CarState, profile: BotDifficultyProfile): CarInput {
+  const limit = corneringTarget(state.track, car, true);
+  const margin = profile.lineWeight === 0 ? 0.9 : profile.defendsLane && car.deslotPressure < 0.1 ? 1.09 : 1;
+  const goal = limit * margin;
+  const top = car.profile.topSpeedPerSecond;
+  if (goal >= top && car.speed <= goal) return { throttle: 1 };
+  if (car.speed > goal + 0.5) return { throttle: 0, brake: true };
+  return { throttle: Math.min(1, goal / Math.max(top, 1)) };
 }
 
 /**
@@ -179,7 +197,9 @@ function activeCorner(track: Track, progress: number): TrackCorner | null {
 }
 
 function scoreLane(state: RaceState, car: CarState, lane: LaneIndex, profile: BotDifficultyProfile): number {
-  let score = 0;
+  const live = state.configuration.rules !== undefined;
+  // Stay in a clear slot on ties instead of drifting to lane zero.
+  let score = live && lane === car.lane ? 1.5 : 0;
   for (const obstacle of state.track.fixedObstacles ?? []) {
     if (obstacle.lane === lane && isAhead(state, car.progress, obstacle.progress, profile.lookaheadProgress)) score -= SOLID_PENALTY;
   }
@@ -190,7 +210,20 @@ function scoreLane(state: RaceState, car: CarState, lane: LaneIndex, profile: Bo
   }
   for (const other of [...state.cars].sort((a, b) => compareIds(a.id, b.id))) {
     if (other.id === car.id || other.result !== "racing" || other.ghost || other.crashRecoveryTicksRemaining > 0) continue;
-    if (occupiedLanes(other).includes(lane) && isAhead(state, car.progress, other.progress, profile.lookaheadProgress)) {
+    if (!occupiedLanes(other).includes(lane)) continue;
+    if (live && lane !== car.lane) {
+      // Check both directions, including a faster rival arriving from behind.
+      const closing = Math.abs(car.speed - other.speed) * car.profile.laneChangeDurationTicks / TICKS_PER_SECOND;
+      const separation = cyclicClearance(car.progress, other.progress, state.track.length);
+      if (separation <= PROVISIONAL_CONTACT.minimumLongitudinalGap + closing + 0.25) return -2 * SOLID_PENALTY;
+    }
+    if (isAhead(state, car.progress, other.progress, profile.lookaheadProgress)) {
+      if (live && lane === car.lane && profile.lineWeight > 0 && other.speed > car.speed * 0.8
+        && (car.draftCharge ?? 0) < PROVISIONAL_DYNAMICS.slingshotThreshold + 0.15
+        && isAhead(state, car.progress, other.progress, PROVISIONAL_SLIPSTREAM.rangeProgress)) {
+        score += PICKUP_BONUS;
+        continue;
+      }
       // A Car directly ahead in the same Lane is a wall, but its wake is worth something, so
       // a Bot that cannot get past will at least sit in the tow rather than lift early.
       score -= CAR_PENALTY;

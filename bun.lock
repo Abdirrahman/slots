@@ -5,6 +5,9 @@
     "": {
       "name": "slots-racing",
       "dependencies": {
+        "@fontsource/barlow": "^5.3.1",
+        "@fontsource/barlow-condensed": "^5.3.1",
+        "@fontsource/racing-sans-one": "^5.3.1",
         "three": "^0.186.1",
         "ws": "^8.23.0",
       },
@@ -72,6 +75,12 @@
     "@esbuild/win32-ia32": ["@esbuild/win32-ia32@0.28.1", "", { "os": "win32", "cpu": "ia32" }, "sha512-zvb/mB2bSCoJOpoCBgYKKpX6YM6mJBlBUVUtVj41DlZJVEB6/0CKlRYxP5wWl1C1ILiCoAU5wZZ4q1P3qeS6Eg=="],
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.1", "", { "os": "win32", "cpu": "x64" }, "sha512-bm4Mowrv+GXMlpWX++EcXw/iLyd1o3+bJkC2DkWXYVvgZCqD/bSj9ctZeAMC3cIxgjRVR2Dufaiu4YPxr5gW1A=="],
+
+    "@fontsource/barlow": ["@fontsource/barlow@5.3.1", "", {}, "sha512-DCT5hgbBgsoRyDKOyUfEppybRNfS8VNpyUSt6VhHmkqR1ZcFu4Iq+XJmXY+tnBnnRSDuACs0makE/TT04WMoaA=="],
+
+    "@fontsource/barlow-condensed": ["@fontsource/barlow-condensed@5.3.1", "", {}, "sha512-SEowCWoitdlMlYn4zSME7DcmpLwU5KFOnoyetqwJ7FowreqvUlBVIF1vD4csKU8zEcRMOlcE8yBmf0nuJKXBrg=="],
+
+    "@fontsource/racing-sans-one": ["@fontsource/racing-sans-one@5.3.1", "", {}, "sha512-+Deo6GkZlyZv6aLVt9qVF1sBBr4sQRkSofKU3VvryevugP02ckNKEOfjFdc8TC1VdqeiGXsem/wkpJmAmFlnGA=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.154.0", "", {}, "sha512-KYOUGQFlLWR+s4QMV2Q9ko38TZm7EdO87Qm7rvZLqk/webse/cDjtyxKhg/47l0byCbs/k46LT8qc4PKjAikzA=="],
 

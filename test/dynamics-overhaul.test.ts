@@ -361,7 +361,7 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     }
     expect(state.cars.find((c) => c.id === "zapper")!.voltCharge).toBe(PROVISIONAL_GROOVERIDER.voltMax);
 
-    // Fire Rail Zap -> telegraphs zap_fired immediately and resolves after railZapTravelTicks (10 ticks)
+    // Fire Rail Zap -> telegraphs zap_fired immediately and resolves after railZapTravelTicks
     const fired = advanceRace(state, { zapper: { throttle: 1, zap: true }, target: { throttle: 1 } });
     expect(fired.events.some((e) => e.type === "zap_fired" && e.carId === "zapper" && e.targetCarId === "target")).toBe(true);
     expect(fired.state.cars.find((c) => c.id === "zapper")!.voltCharge).toBe(0);

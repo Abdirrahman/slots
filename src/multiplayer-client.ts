@@ -114,13 +114,13 @@ export function snapshotCarMotion(pair: SnapshotPair, carId: string, alpha: numb
   const settled: CarMotion = { progress: current.progress, lane: lanePosition(current) };
   if (current.result !== "racing") return settled;
   const previousRace = pair.previous?.state.race;
-  const previous = previousRace?.track.id === currentRace.track.id ? findCar(previousRace, carId) : undefined;
+  const previous = previousRace?.track.id === currentRace.track.id && pair.previous?.raceId === pair.current.raceId
+    ? findCar(previousRace, carId) : undefined;
   if (
     previous === undefined
     || current.crashRecoveryTicksRemaining > 0
-    || current.ghost
     || previous.crashRecoveryTicksRemaining > 0
-    || previous.ghost !== current.ghost
+    || (!previous.ghost && current.ghost)
   ) return settled;
   return interpolateCarMotion(currentRace.track, previous, current, alpha);
 }
@@ -161,13 +161,144 @@ export function predictLocalLane(
     const progress = car.laneTransition.progress + (car.laneTransition.phase === "returning" ? -advanced : advanced);
     return lanePosition({ lane: car.lane, laneTransition: { ...car.laneTransition, progress: clamp(progress, 0, 1) } });
   }
-  if (laneChange === undefined || (car.jumpTicks ?? 0) > 0 || (car.laneLockTicks ?? 0) > 0) return lanePosition(car);
+  if (laneChange === undefined || (car.jumpTicks ?? 0) > 0 || (car.gapAirTicks ?? 0) > 0 || (car.laneLockTicks ?? 0) > 0) return lanePosition(car);
   const to = car.lane + laneChange;
   if (to < 0 || to > 3) return lanePosition(car);
   return lanePosition({
     lane: car.lane,
     laneTransition: { from: car.lane, to: to as LaneIndex, progress: clamp(advanced, 0, 1), phase: "changing" },
   });
+}
+
+interface RenderMotion extends CarMotion {
+  readonly jumpTicks: number;
+  readonly bargeTicks: number;
+  readonly gapLaunchSpeed: number;
+}
+
+interface MotionFrame {
+  readonly tick: number;
+  motion(car: CarState): RenderMotion;
+}
+
+const TICK_MS = 1_000 / TICKS_PER_SECOND;
+
+/**
+ * Play all cars and the replay ghost on one simulation clock. Restarting a lerp at
+ * every packet makes the camera hitch on an early packet and stop on a late one.
+ * Keep enough snapshots for one send interval plus a small jitter allowance.
+ * Only the local lane can run ahead of the buffered playhead.
+ */
+export class RaceMotionTimeline {
+  private readonly history: ServerSnapshotMessage[] = [];
+  private origin = 0;
+  private targetOrigin = 0;
+  private interval = SNAPSHOT_INTERVAL_TICKS;
+  private frameAt = 0;
+  private tick = 0;
+  private localLane: number | undefined;
+
+  /** Feed accepted snapshots only. Times use the same millisecond clock as requestAnimationFrame. */
+  push(message: ServerSnapshotMessage, receivedAt: number, intervalTicks = SNAPSHOT_INTERVAL_TICKS): void {
+    const previous = this.history.at(-1);
+    const origin = receivedAt - message.simulationTick * TICK_MS;
+    if (!previous || previous.roomCode !== message.roomCode || previous.raceId !== message.raceId
+      || previous.connectionGeneration !== message.connectionGeneration
+      || previous.state.phase !== message.state.phase || previous.state.paused !== message.state.paused
+      || previous.state.race?.track.id !== message.state.race?.track.id
+      || message.simulationTick - previous.simulationTick > TICKS_PER_SECOND / 4) {
+      this.history.length = 0;
+      this.origin = this.targetOrigin = origin;
+      this.frameAt = receivedAt;
+      this.tick = message.simulationTick;
+      this.localLane = undefined;
+    } else if (message.simulationTick === previous.simulationTick) {
+      // A join or control change can produce a second packet with no physics step.
+      this.history.pop();
+    } else {
+      this.targetOrigin = origin;
+      // The server can sleep without advancing any simulation ticks. A large
+      // clock step would otherwise pin playback to packet arrivals for seconds.
+      if (Math.abs(origin - this.origin) > 5 * TICK_MS) this.origin = origin;
+    }
+    this.interval = intervalTicks;
+    this.history.push(message);
+    // Rendering may have stopped in a background tab while packets kept arriving.
+    if (this.history.length > this.interval + 3) this.history.shift();
+  }
+
+  sample(at: number, pendingLane?: LaneChangeDirection, pressedAt = at): MotionFrame {
+    const latest = this.history.at(-1)!;
+    const elapsed = Math.max(0, at - this.frameAt);
+    this.frameAt = Math.max(at, this.frameAt);
+    // Slew toward the server's clock without passing packet jitter on to the camera.
+    const correction = (this.targetOrigin - this.origin) * (1 - Math.exp(-elapsed / 350));
+    this.origin += clamp(correction, -elapsed * 0.06, elapsed * 0.06);
+    const liveTick = (at - this.origin) / TICK_MS;
+    const moving = latest.state.phase === "racing" && !latest.state.paused;
+    const delay = this.interval + (this.interval === 1 ? 0.25 : 0.6);
+    this.tick = moving
+      ? clamp(liveTick - delay, Math.max(this.tick, this.history[0]!.simulationTick), latest.simulationTick)
+      : latest.simulationTick;
+
+    while (this.history.length > 2 && this.history[1]!.simulationTick <= this.tick) this.history.shift();
+    const before = this.history[0]!;
+    const after = this.history[1] ?? before;
+    const span = after.simulationTick - before.simulationTick;
+    const offset = this.tick - before.simulationTick;
+    const local = latest.state.race?.cars.find((car) => car.id === latest.localPlayerId);
+    if (moving && latest.state.canControlRace && local?.result === "racing" && !local.crashRecoveryTicksRemaining) {
+      // Start a speculative change at the actual press, never the preceding
+      // packet. Acknowledgements and blocked returns obey the same maximum
+      // lateral speed as the visual smoothstep (peak derivative 1.5).
+      const age = pendingLane !== undefined && !local.laneTransition
+        ? (at - pressedAt) / TICK_MS
+        : liveTick - latest.simulationTick;
+      const desired = predictLocalLane(local, clamp(age, 0, SNAPSHOT_INTERVAL_TICKS) / TICKS_PER_SECOND, pendingLane);
+      const last = this.localLane ?? lanePosition(local);
+      const step = 1.5 * elapsed / (TICK_MS * local.profile.laneChangeDurationTicks);
+      const transition = local.laneTransition;
+      const direction = transition?.phase === "changing" ? transition.to - transition.from : 0;
+      this.localLane = direction * (desired - last) < 0 ? last : clamp(desired, last - step, last + step);
+    } else {
+      this.localLane = undefined;
+    }
+    const localLane = this.localLane;
+    return {
+      tick: this.tick,
+      motion(car) {
+        const a = before.state.race && findCar(before.state.race, car.id);
+        const b = after.state.race && findCar(after.state.race, car.id);
+        const lane = car.id === latest.localPlayerId ? localLane : undefined;
+        const resumed = a && b && (a.crashRecoveryTicksRemaining > 0 || (!a.ghost && b.ghost));
+        if (!a || !b || !span || car.result !== "racing" || car.crashRecoveryTicksRemaining
+          || resumed || b.crashRecoveryTicksRemaining) {
+          // Hold the first post-crash position until playback catches up to it.
+          // Using a newer ghost packet here would make the next frame go backwards.
+          const fixed = resumed && !b.crashRecoveryTicksRemaining && !car.crashRecoveryTicksRemaining
+            && car.result === "racing" ? b : car;
+          return {
+            progress: fixed.progress, lane: lane ?? lanePosition(fixed),
+            jumpTicks: fixed.jumpTicks ?? 0, bargeTicks: fixed.bargeTicks ?? 0,
+            gapLaunchSpeed: fixed.gapLaunchSpeed ?? 0,
+          };
+        }
+        const motion = interpolateCarMotion(after.state.race!.track, a, b, offset / span);
+        // Interpolate countdowns, never ramp backwards from zero into a new jump.
+        const remaining = (start = 0, end = 0, duration: number): number => {
+          if (end <= start) return Math.max(0, start - offset);
+          const remainingAtFrame = end + span - offset;
+          return remainingAtFrame > duration ? 0 : remainingAtFrame;
+        };
+        return {
+          progress: motion.progress, lane: lane ?? motion.lane,
+          jumpTicks: remaining(a.jumpTicks, b.jumpTicks, PROVISIONAL_GROOVERIDER.jumpTicks),
+          bargeTicks: remaining(a.bargeTicks, b.bargeTicks, b.boostTicksRemaining ? 12 : PROVISIONAL_GROOVERIDER.sideBargeTicks),
+          gapLaunchSpeed: b.gapLaunchSpeed || a.gapLaunchSpeed || 0,
+        };
+      },
+    };
+  }
 }
 
 /**
@@ -177,8 +308,6 @@ export function predictLocalLane(
  * out, because a progress prediction that overshoots shows up as the Car snapping backwards
  * when authority arrives. On a Track carrying obstacles, pickups or live Hazards — which is
  * every authored Track — that means forward travel is interpolated from authority instead.
- * The 67 ms this costs is not felt: forward motion is continuous and nothing the Racer does
- * changes it. Lane is what responds to input, and `predictLocalLane` always predicts it.
  */
 function canPredictProgress(race: RaceState, car: CarState): boolean {
   return race.configuration.rules === undefined && car.result === "racing"

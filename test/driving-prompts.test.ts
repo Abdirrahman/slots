@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test";
+import { primaryItem, stickDirection } from "../src/controls";
+import { cornerAdvice, obstacleAdvice } from "../src/hud";
+import { SYNTHETIC_CIRCULAR_TRACK, createRace, raceCarProfile, type CornerPreview } from "../src/race";
+
+const profile = raceCarProfile("r2-car-club");
+const race = createRace({
+  track: SYNTHETIC_CIRCULAR_TRACK, configuration: { laps: 1, rules: "club", assist: false },
+  cars: [{ id: "a", lane: 0, profile, speed: 18 }, { id: "b", lane: 1, profile, progress: 10 }],
+});
+const car = race.cars[0]!;
+
+test("one item button prioritizes an imminent defence, respects active boosts, and never spends in trial", () => {
+  const loaded = { ...car, boostCharges: 1, shieldCharges: 1, mineCharges: 1, voltCharge: 100 };
+  expect(primaryItem(race, loaded)).toBe("useBoost");
+  expect(primaryItem(race, { ...loaded, zapIncomingTicks: 2 })).toBe("useShield");
+  expect(primaryItem(race, { ...loaded, boostTicksRemaining: 1 })).toBe("zap");
+  expect(primaryItem(race, { ...loaded, boostCharges: 0, shieldTicksRemaining: 5, voltCharge: 0 })).toBe("useMine");
+  expect(primaryItem(race, { ...loaded, ghost: true })).toBeNull();
+  expect(primaryItem({ ...race, configuration: { laps: 1, rules: "trial" } }, loaded)).toBeNull();
+});
+
+test("one stick flick means one lane change, including jitter near the trigger", () => {
+  let previous: -1 | 0 | 1 = 0;
+  const edges: number[] = [];
+  for (const x of [0, .2, .6, .52, .66, .4, .3, .8, .2, -.7, -.95, 0]) {
+    const direction = stickDirection(x, previous);
+    if (direction && previous !== direction) edges.push(direction);
+    previous = direction;
+  }
+  expect(edges).toEqual([1, -1]);
+});
+
+test("lane warning accounts for the finish seam, jump cooldown, and clearing an obstacle", () => {
+  const blocked = { ...race, track: { ...race.track, fixedObstacles: [{ id: "block", lane: 0 as const, progress: 3 }] } };
+  const near = { ...car, progress: race.track.length - 2 };
+  expect(obstacleAdvice(blocked, { ...near, progress: race.track.length - 12 })?.detail).toBe("Change lanes");
+  expect(obstacleAdvice(blocked, near)?.label).toBe("Jump now");
+  expect(obstacleAdvice(blocked, { ...near, jumpCooldown: 8 })?.detail).toBe("Change lanes");
+  expect(obstacleAdvice(blocked, { ...near, lane: 1 })).toBeNull();
+  expect(obstacleAdvice(blocked, { ...near, jumpTicks: 6 })).toBeNull();
+  expect(obstacleAdvice(blocked, { ...near, progress: 4 })).toBeNull();
+});
+
+test("corner advice scales from lift to brake, and respects the magnet strip's actual grip", () => {
+  const corner: CornerPreview = { corner: { id: "bend", fromProgress: 20, toProgress: 30, laneSpeedLimits: [18,16,14,12] },
+    distance: 11, laneLimits: [12,14,16,18], inside: false };
+  expect(cornerAdvice(corner, car, Infinity)?.label).toBe("Lift off");
+  expect(cornerAdvice({ ...corner, distance: 3 }, car, Infinity)?.label).toBe("Brake");
+  expect(cornerAdvice({ ...corner, inside: true }, car, 20)).toBeNull();
+  expect(cornerAdvice(corner, { ...car, lane: 3 }, Infinity)).toBeNull();
+});

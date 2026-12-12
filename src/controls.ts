@@ -1,4 +1,4 @@
-import type { LaneChangeDirection } from "./race";
+import { PROVISIONAL_GROOVERIDER, type CarState, type LaneChangeDirection, type RaceState } from "./race";
 
 interface KeyboardTarget {
   readonly tagName: string;
@@ -18,4 +18,31 @@ export function laneIntentForKey(code: string, repeat: boolean): LaneChangeDirec
 
 export function isEditingControl(target: KeyboardTarget | null): boolean {
   return target !== null && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(target.tagName));
+}
+
+export type PrimaryItem = "useBoost" | "useShield" | "useMine" | "zap";
+export const ITEM_NAMES = { useBoost: "Boost", useShield: "Shield", useMine: "Mine", zap: "Zap" };
+
+/** Both the prompt and the input handler read the same, deterministic priority.
+ * Keep a direct key for each item so a player can save the suggested one. */
+export function primaryItem(race: RaceState, car: CarState): PrimaryItem | null {
+  if (race.configuration.rules === "trial" || car.ghost || car.result !== "racing" || car.crashRecoveryTicksRemaining) return null;
+  const shield = car.shieldCharges && !car.shieldTicksRemaining;
+  if (shield && car.zapIncomingTicks) return "useShield";
+  if (car.boostCharges && !car.boostTicksRemaining) return "useBoost";
+  if ((car.voltCharge ?? 0) >= PROVISIONAL_GROOVERIDER.voltMax && !car.jumpTicks && !car.gapAirTicks
+    && race.cars.some(other => {
+      if (other.id === car.id || other.ghost || other.crashRecoveryTicksRemaining || other.result !== "racing") return false;
+      const ahead = (other.progress - car.progress + race.track.length) % race.track.length;
+      return ahead > 0 && ahead <= PROVISIONAL_GROOVERIDER.railZapRangeProgress;
+    })) return "zap";
+  if (shield) return "useShield";
+  return car.mineCharges ? "useMine" : null;
+}
+
+/** The stick must return through the dead band before a second swap. */
+export function stickDirection(x: number, previous: -1 | 0 | 1): -1 | 0 | 1 {
+  if (x >= 0.58) return 1;
+  if (x <= -0.58) return -1;
+  return Math.abs(x) < 0.3 ? 0 : previous;
 }

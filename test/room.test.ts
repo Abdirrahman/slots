@@ -188,8 +188,8 @@ describe("Room authoritative input and ticks", () => {
     expect(hostCar(room).laneTransition).toMatchObject({ from: 1, to: 2, progress: 1 / 6 });
     expect(room.acceptInput("zhost", { raceId, seq: 2, laneChange: 1 })).toBe(true);
 
-    // Six ticks finish the change and a seventh is the first assembly that sees the Car free.
-    advance(room, 6);
+    // Tick one already ran. The next five finish the advertised six-tick change.
+    advance(room, 5);
     expect(hostCar(room).lane).toBe(2);
     expect(hostCar(room).laneTransition).toBeNull();
     room.advance();
@@ -204,15 +204,14 @@ describe("Room authoritative input and ticks", () => {
     expect(room.acceptInput("zhost", { raceId, seq: 1, laneChange: 1 })).toBe(true);
     expect(room.acceptInput("zhost", { raceId, seq: 2, laneChange: 1 })).toBe(true);
 
-    // Seven ticks settle the first change; the eighth is the first assembly that sees the Car
-    // free, and it is exactly the tick the held edge would have expired on before the window
-    // was made inclusive.
-    advance(room, 7);
+    // 1/6 added six times rounds just below one. Even so, the first
+    // change must settle on tick six and release the buffered tap on seven.
+    advance(room, 6);
     expect(hostCar(room).lane).toBe(2);
     expect(hostCar(room).laneTransition).toBeNull();
     room.advance();
     expect(hostCar(room).laneTransition).toMatchObject({ from: 2, to: 3, phase: "changing" });
-    advance(room, 6);
+    advance(room, 5);
     expect(hostCar(room).lane).toBe(3);
   });
 

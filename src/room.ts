@@ -354,7 +354,7 @@ export class Room {
     const generation = typeof generationOrInput === "number" ? generationOrInput : null;
     const input = typeof generationOrInput === "number" ? maybeInput! : generationOrInput;
     if (generation !== null && !this.isActiveConnection(playerId, generation)) return false;
-    if ((this.phaseValue !== "countdown" && this.phaseValue !== "racing") || input.raceId !== this.raceIdValue) return false;
+    if (this.pausedValue || (this.phaseValue !== "countdown" && this.phaseValue !== "racing") || input.raceId !== this.raceIdValue) return false;
     const control = this.controls.get(playerId);
     if (this.players.get(playerId)?.connected !== true || control === undefined || control.controller !== "human"
       || control.reclaimPending || input.seq <= control.lastSequence) return false;
@@ -556,7 +556,8 @@ export class Room {
       this.version += 1;
     }
 
-    return { snapshotDue: this.serverTick % SNAPSHOT_INTERVAL_TICKS === 0, events };
+    const soloLive = this.soloConfigurationValue !== null && (this.phaseValue === "countdown" || this.phaseValue === "racing");
+    return { snapshotDue: soloLive || this.serverTick % SNAPSHOT_INTERVAL_TICKS === 0, events };
   }
 
   isExpired(now = this.clock()): boolean {

@@ -1,0 +1,148 @@
+import { describe, expect, test } from "bun:test";
+import * as THREE from "three";
+import { PLAYABLE_TRACKS } from "../src/authored-track";
+import { RaceCameraRig, type CameraRigInput } from "../src/camera-rig";
+import { sampleTrackPose } from "../src/presentation";
+import { createRace, PROVISIONAL_CAR_PROFILE, type LaneIndex, type Track } from "../src/race";
+import { DINING_LOOP_TRACK } from "../src/stunt-tracks";
+import { stuntAt, stuntsForTrack } from "../src/track-stunts";
+import { buildTrackView, surfaceOffset } from "../src/track-view";
+
+function racer(track: Track, lane: LaneIndex) {
+  const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 230);
+  const rig = new RaceCameraRig();
+  const scene = new THREE.Scene();
+  const car = createRace({
+    track,
+    configuration: { laps: 1 },
+    cars: [{ id: "car", profile: PROVISIONAL_CAR_PROFILE, lane }],
+  }).cars[0]!;
+  const update = (progress: number, overrides: Partial<CameraRigInput> = {}) => {
+    const followedPose = sampleTrackPose(track, progress, lane);
+    rig.updateRaceCamera({
+      camera, scene, track, stageId: track.id, followedPose, progress,
+      followedCar: { ...car, progress, speed: 22 }, carWorldPos: surfaceOffset(followedPose, 0.02),
+      wreckPos: null, cameraMode: 0, isResults: false, frameSeconds: 1 / 60,
+      frameAt: 0, cameraImpulse: 0, reducedMotion: false, ...overrides,
+    });
+    camera.updateMatrixWorld();
+    return followedPose;
+  };
+  return { camera, car, update };
+}
+
+describe("moving race camera", () => {
+  for (const fps of [30, 60, 120]) {
+    test(`chase keeps the car and the approaching lane in view at ${fps} fps`, () => {
+      // Move at race speed all the way through entry, inversion, exit and the lap seam.
+      // Merely checking a fully settled camera at the midpoint misses the worst swings.
+      const frameSeconds = 1 / fps;
+      for (const { track } of PLAYABLE_TRACKS) {
+        let maxTurn = 0;
+        let maxTravel = 0;
+        let maxOffset = 0;
+        let maxAhead = 0;
+        let minClearance = Infinity;
+        for (const { index: lane } of track.lanes) {
+          const { camera, update } = racer(track, lane);
+          update(0, { frameSeconds });
+          const position = camera.position.clone();
+          const rotation = camera.quaternion.clone();
+          for (let progress = 22 / fps; progress < track.length + 1; progress += 22 / fps) {
+            const pose = update(progress, { frameSeconds });
+            const gap = stuntAt(track, progress, "gap");
+            const lift = gap ? 0.34 * (1 - gap.fraction) + Math.sin(gap.fraction * Math.PI) * gap.stunt.peakLift! : 0;
+            const center = surfaceOffset(pose, 0.38 + lift);
+            const projected = center.clone().project(camera);
+            const ahead = surfaceOffset(sampleTrackPose(track, progress + 7, lane), 0.18).project(camera);
+            maxOffset = Math.max(maxOffset, Math.abs(projected.x), Math.abs(projected.y), projected.z > 1 ? Infinity : 0);
+            maxAhead = Math.max(maxAhead, Math.abs(ahead.x), Math.abs(ahead.y), ahead.z > 1 ? Infinity : 0);
+            maxTurn = Math.max(maxTurn, rotation.angleTo(camera.quaternion) * fps);
+            maxTravel = Math.max(maxTravel, position.distanceTo(camera.position) * fps);
+            minClearance = Math.min(minClearance, camera.position.distanceTo(center));
+            position.copy(camera.position);
+            rotation.copy(camera.quaternion);
+          }
+        }
+        expect(maxOffset).toBeLessThan(0.55);
+        expect(maxAhead).toBeLessThan(1);
+        expect(maxTurn).toBeLessThan(7.5);
+        expect(maxTravel).toBeLessThan(37);
+        expect(minClearance).toBeGreaterThan(3);
+      }
+    });
+  }
+
+  test("the moving chase sightline clears both sides of the track at each loop crest", () => {
+    const original = globalThis.document;
+    const context = new Proxy({}, { get: () => () => undefined });
+    const element = { getContext: () => context };
+    const globals = globalThis as Record<string, unknown>;
+    globals.document ??= { createElement: () => element };
+    try {
+      const ray = new THREE.Raycaster();
+      for (const { track } of PLAYABLE_TRACKS) {
+        const loop = stuntsForTrack(track).find((s) => s.kind === "loop");
+        if (!loop) continue;
+        const { group } = buildTrackView(track);
+        group.updateMatrixWorld(true);
+        const mid = (loop.fromProgress + loop.toProgress) / 2;
+        for (const lane of [0, 1, 2, 3, "changing"] as const) {
+          const { camera, update } = racer(track, lane === "changing" ? 2 : lane);
+          for (let p = mid - 6; p <= mid + 6; p += 0.5) {
+            const slot = lane === "changing" ? 2 + THREE.MathUtils.smoothstep(p - mid, -5, 0) : lane;
+            const pose = update(p, { followedPose: sampleTrackPose(track, p, slot) });
+            const delta = surfaceOffset(pose, 0.38).sub(camera.position);
+            ray.far = delta.length() - 0.2;
+            ray.near = camera.near;
+            ray.set(camera.position, delta.normalize());
+            expect(ray.intersectObject(group, true)).toHaveLength(0);
+          }
+        }
+      }
+    } finally {
+      if (original === undefined) delete globals.document;
+    }
+  });
+
+  test("reduced motion holds a level horizon and constant lens even through a boosted loop", () => {
+    const { camera, car, update } = racer(DINING_LOOP_TRACK, 0);
+    for (let progress = 15; progress < 120; progress++) {
+      const pose = update(progress, {
+        reducedMotion: true, cameraImpulse: 0.3, followedCar: { ...car, progress, speed: 26, boostTicksRemaining: 5 },
+      });
+      const projected = surfaceOffset(pose, 0.4).project(camera);
+      expect(camera.up.toArray()).toEqual([0, 1, 0]);
+      expect(camera.fov).toBe(58);
+      expect(Math.max(Math.abs(projected.x), Math.abs(projected.y))).toBeLessThan(0.55);
+      expect(projected.z).toBeLessThan(1);
+    }
+  });
+
+  test("a wreck blends back to the new rail before control returns and freezes on pause", () => {
+    const { camera, car, update } = racer(DINING_LOOP_TRACK, 1);
+    const from = surfaceOffset(update(67), 0.25);
+    const landing = surfaceOffset(sampleTrackPose(DINING_LOOP_TRACK, 38, 1), 0.02);
+    const wreckPos = from.clone();
+    const rotation = camera.quaternion.clone();
+    let maxTurn = 0;
+    for (let tick = 36; tick > 0; tick--) {
+      wreckPos.lerpVectors(from, landing, Math.min(1, (36 - tick) / 35));
+      update(67, {
+        wreckPos, frameSeconds: 1 / 30,
+        followedCar: { ...car, progress: 67, respawnProgress: 38, crashRecoveryTicksRemaining: tick },
+      });
+      maxTurn = Math.max(maxTurn, rotation.angleTo(camera.quaternion));
+      rotation.copy(camera.quaternion);
+      const position = camera.position.clone();
+      update(67, { frameSeconds: 0 });
+      expect(camera.position.equals(position)).toBeTrue();
+      expect(camera.quaternion.equals(rotation)).toBeTrue();
+    }
+    const last = camera.position.clone();
+    update(38);
+    expect(camera.position.distanceTo(last)).toBeLessThan(0.25);
+    expect(rotation.angleTo(camera.quaternion)).toBeLessThan(0.1);
+    expect(maxTurn).toBeLessThan(0.25);
+  });
+});

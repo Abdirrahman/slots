@@ -25,6 +25,9 @@
     "vite": "^8.3.4"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/racing-sans-one": "^5.3.1",
     "three": "^0.186.1",
     "ws": "^8.23.0"
   }

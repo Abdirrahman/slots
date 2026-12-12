@@ -264,7 +264,7 @@ export function addDiningPlaceSettings(
     group.add(f);
   }
 
-  // Scalextric / GrooveRider power base beside start straight
+  // Toy power supply beside the start straight
   const packMat = new THREE.MeshStandardMaterial({ color: 0x1c2631, roughness: 0.42, metalness: 0.34 });
   const pack = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.7, 3.6), packMat);
   pack.position.set(-14, 0.85, -33);
@@ -276,7 +276,37 @@ export function addDiningPlaceSettings(
   led.position.set(-12.2, 1.35, -31.15);
   const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.62, 0.42, 14), new THREE.MeshStandardMaterial({ color: 0xff8c2b, roughness: 0.32 }));
   dial.position.set(-15.2, 1.85, -33);
-  group.add(pack, led, dial);
+  const panel = document.createElement("canvas");
+  panel.width = 512;
+  panel.height = 256;
+  const ctx = panel.getContext("2d")!;
+  ctx.fillStyle = "#13214e";
+  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillStyle = "#face19";
+  ctx.fillRect(0, 14, 512, 14);
+  ctx.font = "italic 900 74px sans-serif";
+  ctx.fillText("SLOTS", 24, 110);
+  ctx.fillStyle = "#f2f6ff";
+  ctx.font = "bold 32px sans-serif";
+  ctx.fillText("POWER  /  9V", 26, 154);
+  for (let i = 0; i < 8; i++) ctx.fillRect(355 + i * 17, 46, 7, 111);
+  ctx.fillStyle = "#06112a";
+  for (let i = 0; i < 18; i++) ctx.fillRect(28 + i * 26, 188, 15, 48);
+  const label = new THREE.CanvasTexture(panel);
+  label.colorSpace = THREE.SRGBColorSpace;
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 1.55), new THREE.MeshStandardMaterial({ map: label }));
+  plate.rotation.y = -Math.PI / 2;
+  plate.position.set(-16.81, 0.85, -33);
+  const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.16, 32), packMat);
+  socket.position.set(-15.2, 1.76, -33);
+  const cableMaterial = new THREE.MeshStandardMaterial({ color: 0x11182b, roughness: 0.6 });
+  const wire = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-14, 0.48, -34.7), new THREE.Vector3(-14, 0.32, -36.8),
+    new THREE.Vector3(-16, 0.13, -38.3), new THREE.Vector3(-21, 0.13, -40),
+    new THREE.Vector3(-26, 0.12, -37.2), new THREE.Vector3(-29, 0.11, -38.1),
+    new THREE.Vector3(-37, 0.12, -44),
+  ]);
+  group.add(pack, led, dial, plate, socket, new THREE.Mesh(new THREE.TubeGeometry(wire, 48, 0.105, 8), cableMaterial));
 }
 
 /** Adds enclosed walls, ceiling, chandelier, and tableware to legacy Dining Table Run. */

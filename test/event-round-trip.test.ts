@@ -8,6 +8,7 @@ import { PROTOCOL_VERSION } from "../src/protocol";
 import {
   CRASH_CAUSES,
   PROVISIONAL_CAR_PROFILE,
+  PROVISIONAL_GROOVERIDER,
   advanceRace,
   createRace,
   type CarInput,
@@ -69,7 +70,7 @@ function sample(type: RaceEvent["type"]): RaceEvent {
     case "shield_deflect": return { ...timed, type, carId, sourceId: "hazard-0" };
     case "jump_activated": return { ...timed, type, carId };
     case "side_barge": return { ...timed, type, carId, targetCarId: otherId, direction: 1 };
-    case "lane_locked": return { ...timed, type, carId, targetCarId: otherId, ticks: 90 };
+    case "lane_locked": return { ...timed, type, carId, targetCarId: otherId, ticks: PROVISIONAL_GROOVERIDER.railZapLockTicks };
     case "strip_boost": return { ...timed, type, carId, stripId: "dining-boost-home" };
     case "zap_fired": return { ...timed, type, carId, targetCarId: otherId };
     case "zap_dodged": return { ...timed, type, carId };

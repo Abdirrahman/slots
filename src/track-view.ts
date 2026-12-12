@@ -21,9 +21,10 @@ export const TRACK_VIEW = Object.freeze({
   kerbWidth: 0.24,
   kerbHeight: 0.075,
   grooveWidth: 0.14,
-  grooveLift: 0.009,
+  grooveDepth: 0.012,
   braidOffset: 0.15,
   braidWidth: 0.075,
+  braidHeight: 0.009,
   barrierHeight: 0.62,
   barrierThickness: 0.1,
   barrierLane: 0.26,
@@ -37,14 +38,8 @@ export const TRACK_VIEW = Object.freeze({
 });
 
 const COLORS = Object.freeze({
-  road: 0x30343a,
-  roadSeam: 0x3d434a,
-  underside: 0x1b1e22,
-  edge: 0x1f2226,
   groove: 0x0a0c0e,
-  braid: 0xb87a3d,
-  kerbLight: 0xe6e2d5,
-  kerbDark: 0xd8452f,
+  braid: 0xd49356,
   barrierPost: 0xdfe3e6,
   barrierRail: 0xe4442c,
   pylon: 0x8e959c,
@@ -124,30 +119,27 @@ export function placeOnSurface(
   object.rotation.set(-pose.pitch, pose.heading + spin, -pose.bank + roll, "YXZ");
 }
 
-/**
- * A ribbon between two Lane/height edges. `from`/`to` are Track progress; a full loop wraps
- * so the seam closes exactly on the authored sample rather than on a duplicated vertex.
- */
+/** Keep the same short landing and launch lips on every face of the deck. */
+function gapMask(track: Track): (midpoint: number) => boolean {
+  const gaps = stuntsForTrack(track).filter((stunt) => stunt.kind === "gap");
+  return (midpoint) => gaps.some((g) => midpoint > g.fromProgress + 0.8 && midpoint < g.toProgress - 0.8);
+}
+
+/** A solid, untextured side wall, barrier or underside between two edges. */
 function ribbon(
   track: Track,
   left: Edge,
   right: Edge,
-  options: { from?: number; to?: number; steps?: number; uRepeat?: number } = {},
+  options: { from?: number; to?: number } = {},
 ): THREE.BufferGeometry {
   const closed = options.from === undefined;
   const from = options.from ?? 0;
   const to = options.to ?? track.length;
-  const steps = options.steps ?? Math.max(2, Math.round((to - from) / track.length * TRACK_VIEW.segments));
+  const steps = Math.max(2, Math.round((to - from) / track.length * TRACK_VIEW.segments));
   const count = closed ? steps : steps + 1;
   const positions: number[] = [];
-  const uvs: number[] = [];
   const indices: number[] = [];
-
-  const gaps = stuntsForTrack(track).filter((s) => s.kind === "gap");
-  const insideGap = (p: number): boolean => {
-    const norm = ((p % track.length) + track.length) % track.length;
-    return gaps.some((g) => norm > g.fromProgress + 0.8 && norm < g.toProgress - 0.8);
-  };
+  const insideGap = gapMask(track);
 
   for (let index = 0; index < count; index += 1) {
     const amount = index / steps;
@@ -155,18 +147,15 @@ function ribbon(
     const leftPoint = surfacePoint(track, progress, left.lane, left.height);
     const rightPoint = surfacePoint(track, progress, right.lane, right.height);
     positions.push(leftPoint.x, leftPoint.y, leftPoint.z, rightPoint.x, rightPoint.y, rightPoint.z);
-    const u = (options.uRepeat ?? 1) * amount * (to - from) / track.length;
-    uvs.push(u, 0, u, 1);
     if (!closed && index === count - 1) continue;
     const nextProgress = from + (to - from) * ((index + 1) / steps);
-    if (gaps.length > 0 && insideGap((progress + nextProgress) * 0.5)) continue;
+    if (insideGap((progress + nextProgress) * 0.5)) continue;
     const next = closed ? (index + 1) % count : index + 1;
     indices.push(index * 2, index * 2 + 1, next * 2, index * 2 + 1, next * 2 + 1, next * 2);
   }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
@@ -185,22 +174,28 @@ function mesh(
 
 /** Moulded plastic with a lighter seam where one Track section clips into the next. */
 function roadTexture(): THREE.CanvasTexture {
-  const size = 128;
+  const size = 256;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const context = canvas.getContext("2d")!;
-  context.fillStyle = "#3b4149";
+  context.fillStyle = "#373e47";
   context.fillRect(0, 0, size, size);
-  for (let index = 0; index < 2_600; index += 1) {
-    const shade = 52 + Math.floor(Math.random() * 30);
-    context.fillStyle = `rgba(${shade},${shade + 3},${shade + 7},0.5)`;
-    context.fillRect(Math.random() * size, Math.random() * size, 1.5, 1.5);
+  // A stable grain keeps the moulding identical across rooms and rematches.
+  let seed = 12439;
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x1_0000_0000;
+  };
+  for (let index = 0; index < 14_000; index++) {
+    context.fillStyle = index % 2 ? "rgba(170,184,197,0.13)" : "rgba(7,12,18,0.26)";
+    context.fillRect(random() * size, random() * size, 1.2, 1.2);
   }
-  context.fillStyle = "rgba(150,160,172,0.30)";
-  context.fillRect(0, 0, 3, size);
-  context.fillStyle = "rgba(8,9,11,0.55)";
-  context.fillRect(3, 0, 2, size);
+  // The bevel and narrow joint meet across the wrapped UV edge.
+  context.fillStyle = "#1e2229";
+  context.fillRect(0, 0, 2, size);
+  context.fillStyle = "#535d68";
+  context.fillRect(2, 0, 1, size);
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
@@ -212,16 +207,23 @@ function roadTexture(): THREE.CanvasTexture {
 /** Alternating kerb blocks, striped along the Track. */
 function kerbTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = 32;
-  canvas.height = 4;
+  canvas.width = 128;
+  canvas.height = 8;
   const context = canvas.getContext("2d")!;
-  context.fillStyle = "#e6e2d5";
-  context.fillRect(0, 0, 32, 4);
-  context.fillStyle = "#d8452f";
-  context.fillRect(0, 0, 16, 4);
+  context.fillStyle = "#f4f0df";
+  context.fillRect(0, 0, 128, 8);
+  context.fillStyle = "#e42a1a";
+  context.fillRect(0, 0, 64, 8);
+  for (const x of [0, 64]) {
+    context.fillStyle = "rgba(30,12,8,0.45)";
+    context.fillRect(x, 0, 2, 8);
+    context.fillStyle = "rgba(255,255,255,0.3)";
+    context.fillRect(x + 2, 0, 1, 8);
+  }
   const texture = new THREE.CanvasTexture(canvas);
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 8;
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
@@ -280,36 +282,120 @@ function checkeredTexture(): THREE.CanvasTexture {
 const OUTER_LANE = 3 + PROVISIONAL_PRESENTATION.roadEdgeLaneMargin;
 const INNER_LANE = -PROVISIONAL_PRESENTATION.roadEdgeLaneMargin;
 
+/**
+ * Each row is a complete moulded cross section. Adjacent strips share their
+ * boundary vertices, so twisting the road can never bury a braid under a
+ * diagonal face. Group triangles by finish to keep a single draw per material.
+ */
+function buildRunningSurface(track: Track): THREE.Mesh {
+  const road = roadTexture();
+  const kerb = kerbTexture();
+  const checks = checkeredTexture();
+  // UVs advance once per lap. Whole repeat counts join cleanly across the line.
+  road.repeat.x = Math.round(track.length / TRACK_VIEW.sectionProgress);
+  kerb.repeat.x = Math.round(track.length / 3.4);
+  checks.repeat.set(Math.round(track.length / (2 * TRACK_VIEW.startLineProgress)), 2);
+  const materials = {
+    road: new THREE.MeshStandardMaterial({ map: road, roughness: 0.62, metalness: 0.06, bumpMap: road, bumpScale: 0.012 }),
+    kerb: new THREE.MeshStandardMaterial({ map: kerb, roughness: 0.48 }),
+    groove: new THREE.MeshStandardMaterial({ color: COLORS.groove, roughness: 0.98 }),
+    braid: new THREE.MeshStandardMaterial({ color: COLORS.braid, roughness: 0.33, metalness: 0.72 }),
+    divider: new THREE.MeshStandardMaterial({ color: 0xc4cbd0, roughness: 0.6 }),
+    checks: new THREE.MeshStandardMaterial({ map: checks, roughness: 0.6 }),
+  };
+  type Finish = keyof typeof materials;
+  const columns: (Edge & { finish: Finish })[] = [];
+  // Each entry specifies the finish of the band ending at that edge.
+  function edge(lane: number, height = 0, finish: Finish = "road"): void {
+    columns.push({ lane, height, finish });
+  }
+
+  const { kerbLane, kerbWidth, kerbHeight, braidOffset, braidWidth, braidHeight, grooveWidth, grooveDepth } = TRACK_VIEW;
+  const spacing = PROVISIONAL_PRESENTATION.laneSpacing;
+  const outer = (braidOffset + braidWidth / 2) / spacing;
+  const inner = (braidOffset - braidWidth / 2) / spacing;
+  const slot = grooveWidth / (2 * spacing);
+  edge(INNER_LANE);
+  edge(INNER_LANE + kerbLane, kerbHeight, "kerb");
+  edge(INNER_LANE + kerbLane + kerbWidth, 0, "kerb");
+  for (let lane = 0; lane < 4; lane++) {
+    edge(lane - outer, braidHeight);
+    edge(lane - inner, braidHeight, "braid");
+    edge(lane - slot, -grooveDepth);
+    edge(lane + slot, -grooveDepth, "groove");
+    edge(lane + inner, braidHeight);
+    edge(lane + outer, braidHeight, "braid");
+    if (lane < 3) {
+      edge(lane + 0.485);
+      edge(lane + 0.515, 0, "divider");
+    }
+  }
+  edge(OUTER_LANE - kerbLane - kerbWidth);
+  edge(OUTER_LANE - kerbLane, kerbHeight, "kerb");
+  edge(OUTER_LANE, 0, "kerb");
+
+  const vertices: number[] = [];
+  const uvs: number[] = [];
+  const faces: Record<Finish, number[]> = { road: [], kerb: [], groove: [], braid: [], divider: [], checks: [] };
+  const insideGap = gapMask(track);
+  const step = track.length / TRACK_VIEW.segments;
+  const width = columns.length;
+  // Duplicate only the UV seam. The closing triangles must end at U=1,
+  // never interpolate backwards through every kerb block down to U=0.
+  for (let row = 0; row <= TRACK_VIEW.segments; row++) {
+    const midpoint = (row - 0.5) * step;
+    const gap = insideGap(midpoint);
+    const toStart = Math.abs(midpoint - track.startFinish);
+    const start = Math.min(toStart, track.length - toStart) < TRACK_VIEW.startLineProgress;
+    for (const [col, { lane, height, finish }] of columns.entries()) {
+      const point = surfacePoint(track, row === TRACK_VIEW.segments ? 0 : row * step, lane, height);
+      vertices.push(point.x, point.y, point.z);
+      uvs.push(row / TRACK_VIEW.segments, (lane - INNER_LANE) / (OUTER_LANE - INNER_LANE));
+      if (row === 0 || col === 0 || gap) continue;
+      const index = row * width + col;
+      const triangles = faces[start && (finish === "road" || finish === "divider") ? "checks" : finish];
+      triangles.push(index - width - 1, index - width, index - 1, index - width, index, index - 1);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  const finishes = Object.keys(materials) as Finish[];
+  geometry.setIndex(finishes.flatMap((name) => faces[name]));
+  let offset = 0;
+  for (const [index, name] of finishes.entries()) {
+    geometry.addGroup(offset, faces[name].length, index);
+    offset += faces[name].length;
+  }
+  geometry.computeVertexNormals();
+  // The two UV endpoints represent one physical edge under the lights.
+  const normals = geometry.getAttribute("normal");
+  const first = new THREE.Vector3();
+  const last = new THREE.Vector3();
+  for (let col = 0; col < width; col++) {
+    const end = TRACK_VIEW.segments * width + col;
+    first.fromBufferAttribute(normals, col).add(last.fromBufferAttribute(normals, end)).normalize();
+    normals.setXYZ(col, first.x, first.y, first.z);
+    normals.setXYZ(end, first.x, first.y, first.z);
+  }
+  const surface = new THREE.Mesh(geometry, Object.values(materials));
+  surface.castShadow = surface.receiveShadow = true;
+  surface.name = "track-surface";
+  return surface;
+}
+
 export function buildTrackView(track: Track): TrackView {
   const group = new THREE.Group();
   group.name = "track";
-
-  const road = new THREE.MeshStandardMaterial({
-    map: roadTexture(),
-    roughness: 0.82,
-    metalness: 0.04,
-  });
-  road.map!.repeat.set(track.length / TRACK_VIEW.sectionProgress, 1);
+  group.add(buildRunningSurface(track));
   const edge = new THREE.MeshStandardMaterial({ color: 0x546270, roughness: 0.56, metalness: 0.16, side: THREE.DoubleSide });
   const underside = new THREE.MeshStandardMaterial({ color: 0x455363, roughness: 0.64, metalness: 0.14, side: THREE.DoubleSide });
-
-  const surface = mesh(
-    ribbon(track, { lane: INNER_LANE, height: 0 }, { lane: OUTER_LANE, height: 0 }, {
-      uRepeat: track.length / TRACK_VIEW.sectionProgress,
-    }),
-    road,
-    { cast: true },
-  );
-  surface.name = "track-surface";
-  group.add(surface);
 
   const bottom = -TRACK_VIEW.roadThickness;
   group.add(mesh(ribbon(track, { lane: INNER_LANE, height: 0 }, { lane: INNER_LANE, height: bottom }), edge, { cast: true }));
   group.add(mesh(ribbon(track, { lane: OUTER_LANE, height: bottom }, { lane: OUTER_LANE, height: 0 }), edge, { cast: true }));
   group.add(mesh(ribbon(track, { lane: OUTER_LANE, height: bottom }, { lane: INNER_LANE, height: bottom }), underside));
 
-  addKerbs(group, track);
-  addSlots(group, track);
   addBarriers(group, track);
   addPylons(group, track);
   addStuntHardware(group, track);
@@ -432,63 +518,6 @@ function addStuntHardware(group: THREE.Group, track: Track): void {
         group.add(postGroup);
       }
     }
-  }
-}
-
-function addKerbs(group: THREE.Group, track: Track): void {
-  const material = new THREE.MeshStandardMaterial({ map: kerbTexture(), roughness: 0.55 });
-  material.map!.repeat.set(track.length / 3.4, 1);
-  const kerbs: readonly [Edge, Edge][] = [
-    [
-      { lane: INNER_LANE + TRACK_VIEW.kerbLane, height: TRACK_VIEW.kerbHeight },
-      { lane: INNER_LANE + TRACK_VIEW.kerbLane + TRACK_VIEW.kerbWidth, height: 0 },
-    ],
-    [
-      { lane: OUTER_LANE - TRACK_VIEW.kerbLane - TRACK_VIEW.kerbWidth, height: 0 },
-      { lane: OUTER_LANE - TRACK_VIEW.kerbLane, height: TRACK_VIEW.kerbHeight },
-    ],
-  ];
-  for (const [left, right] of kerbs) {
-    group.add(mesh(ribbon(track, left, right, { uRepeat: track.length / 3.4 }), material));
-  }
-}
-
-/** Lane grooves with their copper braids, the detail that reads as a slot Track. */
-function addSlots(group: THREE.Group, track: Track): void {
-  // FrontSide strictly prevents lane grooves, braids, and white stripes from bleeding through
-  // the dark underside of 360° vertical loops and helical corkscrews!
-  const groove = new THREE.MeshStandardMaterial({
-    color: COLORS.groove, roughness: 0.98, side: THREE.FrontSide,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  });
-  const braid = new THREE.MeshStandardMaterial({
-    color: COLORS.braid, roughness: 0.34, metalness: 0.85, side: THREE.FrontSide,
-    polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
-  });
-  const divider = new THREE.MeshStandardMaterial({
-    color: 0xdce4ea, roughness: 0.55, side: THREE.FrontSide,
-    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
-  });
-  const laneWidth = PROVISIONAL_PRESENTATION.laneSpacing;
-  const half = TRACK_VIEW.grooveWidth / laneWidth / 2;
-  const braidLane = TRACK_VIEW.braidOffset / laneWidth;
-  const braidHalf = TRACK_VIEW.braidWidth / laneWidth / 2;
-
-  for (const lane of track.lanes) {
-    const center = lane.index;
-    const lift = TRACK_VIEW.grooveLift;
-    group.add(mesh(ribbon(track, { lane: center - half, height: lift }, { lane: center + half, height: lift }), groove));
-    for (const direction of [-1, 1]) {
-      const offset = center + direction * braidLane;
-      group.add(mesh(
-        ribbon(track, { lane: offset - braidHalf, height: 0.013 }, { lane: offset + braidHalf, height: 0.013 }),
-        braid,
-      ));
-    }
-  }
-  // Crisp white slot-track lane dividers between lanes 0|1, 1|2, 2|3
-  for (const border of [0.5, 1.5, 2.5]) {
-    group.add(mesh(ribbon(track, { lane: border - 0.02, height: 0.006 }, { lane: border + 0.02, height: 0.006 }), divider));
   }
 }
 
@@ -620,19 +649,6 @@ function addPylons(group: THREE.Group, track: Track): void {
 }
 
 function addStartLine(group: THREE.Group, track: Track): THREE.Mesh[] {
-  const checkered = new THREE.MeshStandardMaterial({ map: checkeredTexture(), roughness: 0.6 });
-  checkered.map!.repeat.set(1, 2);
-  const lineProgress = TRACK_VIEW.startLineProgress * 2;
-  group.add(mesh(
-    ribbon(track, { lane: INNER_LANE, height: 0.006 }, { lane: OUTER_LANE, height: 0.006 }, {
-      from: track.startFinish - TRACK_VIEW.startLineProgress,
-      to: track.startFinish + TRACK_VIEW.startLineProgress,
-      steps: 12,
-      uRepeat: track.length / lineProgress,
-    }),
-    checkered,
-  ));
-
   const structure = new THREE.MeshStandardMaterial({ color: COLORS.gantry, roughness: 0.45, metalness: 0.4 });
   const gantry = new THREE.Group();
   gantry.name = "start-gantry";

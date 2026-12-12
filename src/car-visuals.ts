@@ -1,3 +1,4 @@
+import { applyLivery } from "./livery";
 import * as THREE from "three";
 import type { CarState } from "./race";
 import type { RacingCarAsset } from "./racing-assets";
@@ -148,7 +149,7 @@ function upgradeMaterial(material: THREE.Material, livery?: RacingCarAsset["live
     if (livery !== undefined && !isGlass) {
       color.setHex(isStripe ? livery.accent : livery.primary);
     } else if (isGlass) {
-      color.multiplyScalar(0.55);
+      color.setHex(0x0a1a34);
     }
     const physical = new THREE.MeshPhysicalMaterial({
       name: cloned.name,
@@ -162,10 +163,10 @@ function upgradeMaterial(material: THREE.Material, livery?: RacingCarAsset["live
       emissiveIntensity: cloned.emissiveIntensity,
       roughness: isGlass ? 0.16 : (livery?.roughness ?? 0.24),
       metalness: isGlass ? 0.22 : (livery?.metalness ?? 0.34),
-      clearcoat: 0.84,
+      clearcoat: isGlass ? 0.48 : 0.6,
       clearcoatRoughness: isGlass ? 0.17 : 0.21,
-      reflectivity: 0.86,
-      envMapIntensity: isGlass ? 1.32 : 1.04,
+      reflectivity: 0.56,
+      envMapIntensity: isGlass ? 0.45 : 0.82,
       side: cloned.side,
     });
     cloned.dispose();
@@ -180,7 +181,7 @@ function upgradeMaterial(material: THREE.Material, livery?: RacingCarAsset["live
   } else if (isTail) {
     cloned.emissive = new THREE.Color(0xff2a1e);
     cloned.emissiveIntensity = 0.7;
-  } else if (name.includes("tire") || name.includes("rubber")) {
+  } else if (name.includes("tyre") || name.includes("tire") || name.includes("rubber")) {
     cloned.roughness = 0.88;
     cloned.metalness = 0.04;
   } else if (name.includes("rim") || name.includes("chrome") || name.includes("metal") || name.includes("exhaust")) {
@@ -211,6 +212,7 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
       else if (lower.includes("headlight") || lower.includes("lamp")) headlightMaterials.push(mat);
     }
   });
+  applyLivery(model, asset);
   car.add(model);
 
   const length = asset.dimensions[2];

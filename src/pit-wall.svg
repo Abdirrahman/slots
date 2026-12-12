@@ -1,0 +1,31 @@
+<svg viewBox="0 0 1440 860" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.15" fill="#001978" opacity=".35"/>
+    </pattern>
+    <pattern id="flag" width="88" height="88" patternUnits="userSpaceOnUse" patternTransform="skewX(-20)">
+      <path d="M0 0h44v44H0zM44 44h44v44H44z" fill="white" opacity=".095"/>
+    </pattern>
+    <linearGradient id="wash" x2="0" y2="1">
+      <stop stop-color="#02087a" stop-opacity="0"/><stop offset="1" stop-color="#010f58"/>
+    </linearGradient>
+    <linearGradient id="fade"><stop stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="white"/></linearGradient>
+    <mask id="soft"><rect width="1440" height="860" fill="url(#fade)"/></mask>
+  </defs>
+  <g fill="#071f95" opacity=".44">
+    <path d="M450 0h538L480 780H350zM1020 0h55L506 860h-44zM1110 0h18L559 860h-18z"/>
+    <path d="M1440 125 990 860h450z"/>
+  </g>
+  <path fill="url(#dots)" d="M0 0h1030L492 860H0zM1440 0v860H930z"/>
+  <g mask="url(#soft)" transform="rotate(-9 1050 350)">
+    <path fill="url(#flag)" d="M750 280H1500V456H750z"/>
+    <path fill="white" opacity=".38" d="M576 455h952v4H576zm227-185h720v3H803zM465 499h1070v1H465z"/>
+    <path fill="#9aefff" opacity=".2" d="M600 466h900v24H600zM700 250h800v7H700z"/>
+  </g>
+  <path fill="url(#wash)" d="M0 474 1440 532V860H0z"/>
+  <g stroke="#93cfff" fill="none" opacity=".24">
+    <ellipse cx="960" cy="531" rx="368" ry="75"/>
+    <ellipse cx="960" cy="531" rx="388" ry="82" stroke-dasharray="110 12 12 12"/>
+    <ellipse cx="960" cy="531" rx="410" ry="90" stroke-dasharray="2 6"/>
+  </g>
+</svg>

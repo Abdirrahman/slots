@@ -159,6 +159,7 @@ describe("moving race camera", () => {
       const originalLights = startLights.map(light => light.material);
       const ray = new THREE.Raycaster();
       const bar = group.getObjectByName("signal-bridge")!;
+      const bounds = new THREE.Box3().setFromObject(bar);
       let passedThrough = false;
       for (let p = 0; p <= 23; p += 0.1) {
         const pose = update(p, { scene, cameraMode: 3, reducedMotion: true });
@@ -166,7 +167,8 @@ describe("moving race camera", () => {
         ray.far = delta.length() - 0.2;
         ray.near = camera.near;
         ray.set(camera.position, delta.normalize());
-        if (!ray.intersectObject(bar, true).length) continue;
+        if (p === 0) startLights.forEach((light, i) => expect(light.material).toBe(originalLights[i]!));
+        if (bounds.distanceToPoint(camera.position) > 2.4 && !ray.intersectObject(bar, true).length) continue;
         passedThrough = true;
         for (const light of startLights) expect((light.material as THREE.Material).opacity).toBeLessThan(0.1);
       }

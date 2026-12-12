@@ -280,7 +280,7 @@ export class RaceCameraRig {
     const currentlyHit = new Set<THREE.Mesh>();
     // The wide camera passes through the lights. Fade the entire assembly
     // before the lens enters it, including parts behind the near plane.
-    let hideBridge = bridge.containsPoint(camPos);
+    let hideBridge = bridge.distanceToPoint(camPos) < 2.5;
     // Probe the view toward the car and the foreground around it.
     const probes = [
       targetPos,

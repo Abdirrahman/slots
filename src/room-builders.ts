@@ -753,53 +753,111 @@ export function buildBedroomRoom(
   dresserTop.receiveShadow = true;
   room.add(dresser, dresserTop);
 
-  // DETAILED GIANT HIGH-TOP CANVAS SNEAKER (vulcanized sole, black foxing stripe, white toe cap, tongue & criss-cross laces!)
-  // Positioned cleanly down in the open bed-to-dresser chasm (z = 21.8) so it reads unmistakably from the midpoint jump cam!
+  // CLASSIC SCULPTED HIGH-TOP CONVERSE SNEAKER (side profile facing the chasm camera cleanly — zero lens intrusion!)
+  // Sculpted contoured profile using ExtrudeGeometry + vulcanized white rubber sole, black foxing band, white cap-toe,
+  // sloped vamp, angled tongue, 5 criss-cross white laces, silver eyelets, and twin circular ankle star patches!
   const sneaker = new THREE.Group();
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf4f0e6, roughness: 0.62 });
-  const foxingMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.55 });
-  const canvasShoeMat = new THREE.MeshStandardMaterial({ color: 0xd83b32, roughness: 0.84 });
-  const laceMat = new THREE.MeshStandardMaterial({ color: 0xfcfaf2, roughness: 0.6 });
-  const eyeletMat = new THREE.MeshStandardMaterial({ color: 0xcbd4dc, metalness: 0.85, roughness: 0.25 });
-  const sole = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.95, 9.4), soleMat);
-  sole.position.y = 0.48;
-  const foxing = new THREE.Mesh(new THREE.BoxGeometry(4.26, 0.16, 9.46), foxingMat);
-  foxing.position.y = 0.72;
-  const upper = new THREE.Mesh(new THREE.BoxGeometry(3.85, 2.0, 7.2), canvasShoeMat);
-  upper.position.set(0, 1.88, -0.7);
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.9, 2.3, 16), canvasShoeMat);
-  collar.position.set(0, 3.25, -2.5);
-  const tongue = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.2, 0.45), laceMat);
-  tongue.position.set(0, 3.15, -0.2);
-  tongue.rotation.x = 0.42;
-  const toeCap = new THREE.Mesh(new THREE.SphereGeometry(1.96, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), soleMat);
-  toeCap.position.set(0, 0.94, 3.0);
-  // Crisp white criss-cross shoelaces & silver eyelets along the vamp
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf7f4ec, roughness: 0.58 });
+  const foxingMat = new THREE.MeshStandardMaterial({ color: 0x1a2028, roughness: 0.5 });
+  const canvasShoeMat = new THREE.MeshStandardMaterial({ color: 0xd6362c, roughness: 0.82 });
+  const laceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 });
+  const eyeletMat = new THREE.MeshStandardMaterial({ color: 0xd4dde6, metalness: 0.88, roughness: 0.22 });
+
+  // Rounded vulcanized rubber sole (capsule-shaped footprint: +Z toe, -Z heel)
+  const soleBody = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.05, 7.0), soleMat);
+  soleBody.position.set(0, 0.52, -0.3);
+  const soleToe = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 1.05, 18), soleMat);
+  soleToe.position.set(0, 0.52, 3.2);
+  const soleHeel = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, 1.05, 18), soleMat);
+  soleHeel.position.set(0, 0.52, -3.7);
+  // Crisp dark foxing stripe wrapping around the white rubber midsole
+  const foxBody = new THREE.Mesh(new THREE.BoxGeometry(3.9, 0.16, 7.05), foxingMat);
+  foxBody.position.set(0, 0.84, -0.3);
+  const foxToe = new THREE.Mesh(new THREE.CylinderGeometry(1.94, 1.94, 0.16, 18), foxingMat);
+  foxToe.position.set(0, 0.84, 3.2);
+  const foxHeel = new THREE.Mesh(new THREE.CylinderGeometry(1.89, 1.89, 0.16, 18), foxingMat);
+  foxHeel.position.set(0, 0.84, -3.7);
+  // Sculpted side-profile high-top red canvas silhouette (smooth heel curve -> tall ankle shaft -> sloped vamp!)
+  const upperProfile = new THREE.Shape();
+  upperProfile.moveTo(-4.8, 0.0);
+  upperProfile.lineTo(3.4, 0.0);
+  upperProfile.quadraticCurveTo(3.5, 1.4, 1.8, 1.85);
+  upperProfile.lineTo(-0.7, 4.15);
+  upperProfile.lineTo(-4.4, 4.35);
+  upperProfile.quadraticCurveTo(-5.2, 2.2, -4.8, 0.0);
+  const upperGeo = new THREE.ExtrudeGeometry(upperProfile, {
+    depth: 3.1,
+    bevelEnabled: true,
+    bevelThickness: 0.24,
+    bevelSize: 0.22,
+    bevelSegments: 3,
+  });
+  // Rotate profile from XY into ZY plane (+Z toe, +Y up) and center along X
+  upperGeo.rotateY(-Math.PI / 2);
+  upperGeo.translate(1.55, 1.02, 0);
+  const upperMesh = new THREE.Mesh(upperGeo, canvasShoeMat);
+  upperMesh.castShadow = true;
+  // Smooth white rubber toe cap dome + white canvas tongue
+  const toeCap = new THREE.Mesh(new THREE.SphereGeometry(1.88, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52), soleMat);
+  toeCap.scale.set(0.98, 0.88, 1.2);
+  toeCap.position.set(0, 1.0, 2.75);
+  const tongue = new THREE.Mesh(new THREE.BoxGeometry(1.75, 2.6, 0.36), laceMat);
+  tongue.position.set(0, 4.05, 0.15);
+  tongue.rotation.x = 0.62;
+  // White collar rim & heel pull tab
+  const collarTrim = new THREE.Mesh(new THREE.BoxGeometry(3.48, 0.24, 3.8), laceMat);
+  collarTrim.position.set(0, 5.45, -2.55);
+  // 5 crisp criss-cross white laces & gleaming silver eyelets sitting cleanly ON TOP of the sloped canvas vamp!
   for (let l = 0; l < 5; l++) {
-    const lz = 1.9 - l * 0.62;
-    const ly = 2.25 + l * 0.24;
-    const lace = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 0.22), laceMat);
+    const t = l / 4;
+    const lz = 2.05 - t * 2.05;
+    const ly = 3.22 + t * 2.12;
+    const lace = new THREE.Mesh(new THREE.BoxGeometry(2.35, 0.2, 0.28), laceMat);
     lace.position.set(0, ly, lz);
-    lace.rotation.y = l % 2 === 0 ? 0.18 : -0.18;
-    const eyeL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 8), eyeletMat);
-    eyeL.position.set(-1.12, ly, lz);
-    const eyeR = eyeL.clone(); eyeR.position.x = 1.12;
+    lace.rotation.y = l % 2 === 0 ? 0.2 : -0.2;
+    const eyeL = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.18, 8), eyeletMat);
+    eyeL.position.set(-1.18, ly + 0.04, lz);
+    const eyeR = eyeL.clone(); eyeR.position.x = 1.18;
     sneaker.add(lace, eyeL, eyeR);
   }
-  // White ankle star patch on the outer canvas side
-  const patch = new THREE.Mesh(new THREE.CircleGeometry(0.68, 16), laceMat);
-  patch.position.set(1.88, 3.2, -2.4);
-  patch.rotation.y = Math.PI / 2;
-  sneaker.add(sole, foxing, upper, collar, tongue, toeCap, patch);
-  sneaker.scale.setScalar(0.76);
-  sneaker.position.set(-4.2, 0, 21.8);
-  sneaker.rotation.y = 1.25;
+  // Classic white circular Converse ankle star patch on BOTH left & right outer canvas sides!
+  const patchTex = canvasTex(96, 96, (ctx) => {
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(48, 48, 44, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#1c3658";
+    ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(48, 48, 38, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = "#d6362c";
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = (i * Math.PI) / 5 - Math.PI / 2;
+      const r = i % 2 === 0 ? 22 : 9;
+      const px = 48 + Math.cos(a) * r;
+      const py = 48 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
+  });
+  const patchMat = new THREE.MeshStandardMaterial({ map: patchTex, roughness: 0.45 });
+  for (const sx of [-1.84, 1.84]) {
+    const patch = new THREE.Mesh(new THREE.CircleGeometry(0.92, 18), patchMat);
+    patch.position.set(sx, 3.85, -2.55);
+    patch.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+    sneaker.add(patch);
+  }
+  sneaker.add(soleBody, soleToe, soleHeel, foxBody, foxToe, foxHeel, upperMesh, toeCap, tongue, collarTrim);
+  sneaker.scale.setScalar(0.72);
+  // Positioned squarely in the sunny open floor center beneath the chasm gap with a crisp 3/4 side profile
+  // facing the chasm camera (full white sole, dark foxing stripe, red high-top, star patch, toe cap & 5 laces!)
+  sneaker.position.set(-4.8, 0, 22.8);
+  sneaker.rotation.y = Math.PI / 2 + 0.15;
   room.add(sneaker);
 
+  // Wooden alphabet blocks placed cleanly on the FAR side of the chasm (z = 27.6..29.4) — framing behind the sneaker!
   const blockSpecs: [number, number, number, number, string, string][] = [
-    [-7.8, 1.5, 19.2, 3.0, "#e8543d", "A"],
-    [0.6, 1.45, 22.8, 2.9, "#f4b938", "B"],
-    [0.8, 1.45, 18.0, 2.9, "#3aa874", "C"],
+    [-10.2, 1.5, 28.0, 3.0, "#e8543d", "A"],
+    [-2.4, 1.45, 29.2, 2.9, "#f4b938", "B"],
+    [3.8, 1.45, 28.4, 2.9, "#3aa874", "C"],
     [22, 1.8, -36, 3.6, "#468ce0", "G"],
   ];
   for (const [bx, by, bz, s, col, letter] of blockSpecs) {
@@ -1308,23 +1366,60 @@ export function buildLivingRoom(
   hearth.position.set(-67, 13, -2);
   const mantle = new THREE.Mesh(new THREE.BoxGeometry(12.2, 1.6, 31), walnutMat);
   mantle.position.set(-66.2, 14.8, -2);
-  // Brass mantel clock & glowing warm hearth embers inside the brick fireplace
+  // Brass mantel clock + sculpted crossed charred oak fire logs & layered multi-tone flames inside the hearth!
   const mantelClock = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 1.6, 18), new THREE.MeshStandardMaterial({ color: 0xdba442, roughness: 0.28, metalness: 0.85 }));
   mantelClock.rotation.z = Math.PI / 2;
   mantelClock.position.set(-64.2, 17.6, -2);
   const clockFace = new THREE.Mesh(new THREE.CircleGeometry(1.75, 18), new THREE.MeshStandardMaterial({ color: 0xfbf4e2, roughness: 0.4 }));
   clockFace.rotation.y = Math.PI / 2;
   clockFace.position.set(-63.35, 17.6, -2);
-  const emberGlow = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.8, 8.4), new THREE.MeshStandardMaterial({ color: 0xff9238, emissive: 0xff5a18, emissiveIntensity: 2.2, roughness: 0.5 }));
-  emberGlow.position.set(-61.5, 1.2, -2);
-  room.add(mantelClock, clockFace, emberGlow);
-  const firebox = new THREE.Mesh(new THREE.BoxGeometry(3, 10, 14), new THREE.MeshStandardMaterial({ color: 0x161312, roughness: 0.95 }));
-  firebox.position.set(-62.5, 5.2, -2);
-  const emberMat = new THREE.MeshStandardMaterial({ color: 0xff8828, emissive: 0xff5a18, emissiveIntensity: 2.6, roughness: 0.4 });
-  const embers = new THREE.Mesh(new THREE.DodecahedronGeometry(3.6, 1), emberMat);
-  embers.scale.set(0.6, 0.55, 1.5);
-  embers.position.set(-61.4, 2.2, -2);
-  room.add(hearth, mantle, firebox, embers);
+  // Recessed charcoal firebox + wrought-iron grate + crossed charred oak logs + 7 layered jagged flame tongues!
+  const firebox = new THREE.Mesh(new THREE.BoxGeometry(1.4, 9.8, 14), new THREE.MeshStandardMaterial({ color: 0x161312, roughness: 0.95 }));
+  firebox.position.set(-62.7, 5.1, -2);
+  const ironMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.52, metalness: 0.78 });
+  for (const [gy, gz] of [[0.7, -5.0], [0.7, -2.0], [0.7, 1.0]] as const) {
+    const grateLeg = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.45, 0.35), ironMat);
+    grateLeg.position.set(-60.6, gy, gz);
+    room.add(grateLeg);
+  }
+  const grateRail = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.36, 9.2), ironMat);
+  grateRail.position.set(-59.4, 0.92, -2.0);
+  room.add(grateRail);
+  const coalBed = new THREE.Mesh(
+    new THREE.BoxGeometry(2.4, 0.42, 8.6),
+    new THREE.MeshStandardMaterial({ color: 0x5c180c, emissive: 0xaa260a, emissiveIntensity: 1.4, roughness: 0.85 }),
+  );
+  coalBed.position.set(-60.8, 0.32, -2.0);
+  room.add(coalBed);
+  const logMat = new THREE.MeshStandardMaterial({ color: 0x3b2213, roughness: 0.92 });
+  for (const [lx, ly, lz, rx, ry, rz] of [
+    [-60.7, 1.25, -2.1, 1.42, 0.22, 0.12],
+    [-60.4, 1.32, -1.6, -1.36, -0.26, -0.1],
+    [-60.9, 1.68, -2.6, 1.54, -0.14, 0.26],
+  ] as const) {
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.72, 7.6, 8), logMat);
+    log.position.set(lx, ly, lz);
+    log.rotation.set(rx, ry, rz);
+    room.add(log);
+  }
+  const flameDeep = new THREE.MeshStandardMaterial({ color: 0xe63518, emissive: 0xd9240c, emissiveIntensity: 2.1, roughness: 0.38 });
+  const flameMid = new THREE.MeshStandardMaterial({ color: 0xff861e, emissive: 0xff6a10, emissiveIntensity: 2.5, roughness: 0.34 });
+  const flameCore = new THREE.MeshStandardMaterial({ color: 0xffe86e, emissive: 0xffcc36, emissiveIntensity: 2.8, roughness: 0.28 });
+  for (const [fx, fy, fz, rad, h, tiltZ, mat] of [
+    [-60.6, 3.6, -2.1, 1.35, 4.6, 0.08, flameDeep],
+    [-60.5, 3.2, -4.3, 1.05, 3.8, -0.14, flameDeep],
+    [-60.5, 3.3, 0.1, 1.08, 3.9, 0.12, flameDeep],
+    [-60.3, 3.5, -2.4, 1.02, 4.1, -0.06, flameMid],
+    [-60.2, 3.1, -0.9, 0.88, 3.3, 0.1, flameMid],
+    [-60.2, 3.0, -3.5, 0.82, 3.1, -0.1, flameMid],
+    [-60.0, 2.8, -2.0, 0.68, 2.8, 0.04, flameCore],
+  ] as const) {
+    const tongue = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 5), mat);
+    tongue.position.set(fx, fy, fz);
+    tongue.rotation.z = tiltZ;
+    room.add(tongue);
+  }
+  room.add(hearth, mantle, firebox, mantelClock, clockFace);
 
   // Tall standing brass floor lamp + glowing shade near the north-west corner
   const brass = new THREE.MeshStandardMaterial({ color: 0xd8a84e, roughness: 0.28, metalness: 0.85 });
@@ -1340,7 +1435,7 @@ export function buildLivingRoom(
     goldenBg: 0xd2c4b0,
     sunsetBg: 0x4d3444,
     nightBg: 0x0b101d,
-    emissiveTargets: [emberMat, lampShadeMat],
+    emissiveTargets: [flameDeep, flameMid, lampShadeMat],
   });
 }
 

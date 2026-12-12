@@ -362,11 +362,10 @@ function addStuntHardware(group: THREE.Group, track: Track): void {
   const archRadius = trackSpan * 0.64;
 
   for (const stunt of stunts) {
-    if (stunt.kind === "loop" || stunt.kind === "corkscrew") {
-      // Crisp upright entry neon arch on loops (keeps exit foreground clear of broadside cam!) and entry+exit on corkscrews!
-      const glowMat = stunt.kind === "corkscrew" ? corkGlowMat : loopGlowMat;
-      const fracs = stunt.kind === "loop" ? [0.03] : [0.04, 0.96];
-      for (const frac of fracs) {
+    if (stunt.kind === "corkscrew") {
+      // Sleek upright magenta entry & exit portal arches on helical corkscrews (loops stay pure sculptural track!)
+      const glowMat = corkGlowMat;
+      for (const frac of [0.04, 0.96]) {
         const p = stunt.fromProgress + (stunt.toProgress - stunt.fromProgress) * frac;
         const pose = sampleTrackPose(track, p, 1.5);
         if (pose.frame !== undefined && pose.frame.up[1] < 0.35) continue;

@@ -238,7 +238,6 @@ export class RaceCameraRig {
 
     // 2) Unobstructed 360° Vertical Loop Broadside Panorama & Driving-Surface-Side 360° Corkscrew Barrel-Roll Chase!
     if (this.stuntBlend > 0.04 && cameraMode !== 2 && followedPose.frame !== undefined) {
-      const left = new THREE.Vector3(...followedPose.frame.left);
       const stuntPos = new THREE.Vector3();
       const stuntLook = new THREE.Vector3();
       const targetCamUp = new THREE.Vector3(0, 1, 0);
@@ -250,18 +249,36 @@ export class RaceCameraRig {
         stuntLook.copy(cork.lookAt);
         targetCamUp.lerp(cork.up, this.stuntBlend).normalize();
       } else {
-        // Tighter broadside loop panorama out in open room space — keeps all 4 cars large, sharp & framed inside the 360° loop!
-        const loopSide = new THREE.Vector3(left.x, 0, left.z);
-        if (loopSide.lengthSq() < 0.01) loopSide.set(0, 0, 1);
-        loopSide.normalize();
-        const toCenterDot = -focusTarget.x * loopSide.x - focusTarget.z * loopSide.z;
+        // Open ~15° forward-oblique loop panorama out in open room space: uses the true orthogonal entry axis so
+        // the camera ALWAYS looks straight into the open glowing loop interior (zero outer-wall occlusion) while
+        // keeping all 4 lanes cleanly separated in 2D screen space!
+        const loopStunt = (followedCar !== undefined ? stuntAt(track, followedCar.progress, "loop")?.stunt : null)
+          ?? stuntsForTrack(track).find((s) => s.kind === "loop")
+          ?? null;
+        const pStart = loopStunt !== null ? sampleTrackPose(track, loopStunt.fromProgress, 1.5) : followedPose;
+        const pEnd = loopStunt !== null ? sampleTrackPose(track, loopStunt.toProgress, 1.5) : followedPose;
+        const pMid = loopStunt !== null
+          ? sampleTrackPose(track, (loopStunt.fromProgress + loopStunt.toProgress) * 0.5, 1.5)
+          : followedPose;
+        const loopAxisFwd = new THREE.Vector3(Math.sin(pStart.heading), 0, Math.cos(pStart.heading));
+        if (loopAxisFwd.lengthSq() < 0.01) loopAxisFwd.set(1, 0, 0);
+        loopAxisFwd.normalize();
+        const loopAxisSide = new THREE.Vector3(loopAxisFwd.z, 0, -loopAxisFwd.x).normalize();
+        const anchorX = (pStart.x + pEnd.x) * 0.5;
+        const anchorZ = (pStart.z + pEnd.z) * 0.5;
+        const anchorY = (pStart.y + pMid.y) * 0.5;
+        const toCenterDot = -anchorX * loopAxisSide.x - anchorZ * loopAxisSide.z;
         const sideSign = toCenterDot >= 0 ? 1 : -1;
         stuntPos.set(
-          focusTarget.x + loopSide.x * sideSign * 13.4,
-          THREE.MathUtils.clamp(focusTarget.y * 0.45 + 4.3, 4.2, 10.4),
-          focusTarget.z + loopSide.z * sideSign * 13.4,
+          anchorX + loopAxisSide.x * sideSign * 14.8 + loopAxisFwd.x * 3.8,
+          THREE.MathUtils.clamp(anchorY + 1.4 + focusTarget.y * 0.14, 5.2, 10.6),
+          anchorZ + loopAxisSide.z * sideSign * 14.8 + loopAxisFwd.z * 3.8,
         );
-        stuntLook.set(focusTarget.x, focusTarget.y + 0.35, focusTarget.z);
+        stuntLook.set(
+          THREE.MathUtils.lerp(anchorX, focusTarget.x, 0.35),
+          THREE.MathUtils.lerp(anchorY + 0.6, focusTarget.y + 0.3, 0.45),
+          THREE.MathUtils.lerp(anchorZ, focusTarget.z, 0.35),
+        );
       }
 
       // Compute standard chase pose to smoothly cross-blend via stuntBlend!
@@ -330,22 +347,22 @@ export class RaceCameraRig {
           const gapSide = new THREE.Vector3(gapDir.z, 0, -gapDir.x).normalize();
           const toInterior = -gapMid.x * gapSide.x - gapMid.z * gapSide.z;
           const sideSign = toInterior >= 0 ? 1 : -1;
-          // Position ~12.4u out on the open interior side & +4.2u elevated looking right at the midpoint between both edges!
+          // Oblique ~32° midpoint chasm camera: frames BOTH takeoff & landing edges while separating adjacent airborne lanes in 2D!
           const gapPos = new THREE.Vector3(
-            gapMid.x + gapSide.x * sideSign * 12.4 - gapDir.x * 2.2,
-            gapMid.y + 4.2,
-            gapMid.z + gapSide.z * sideSign * 12.4 - gapDir.z * 2.2,
+            gapMid.x + gapSide.x * sideSign * 11.4 - gapDir.x * 6.8,
+            gapMid.y + 4.9,
+            gapMid.z + gapSide.z * sideSign * 11.4 - gapDir.z * 6.8,
           );
           // Clamp minimum distance from the followed car so no car ever looms oversized or clips the frame edge!
           const toCam = gapPos.clone().sub(focusTarget);
-          if (toCam.length() < 9.5) {
-            toCam.normalize().multiplyScalar(9.5);
+          if (toCam.length() < 10.0) {
+            toCam.normalize().multiplyScalar(10.0);
             gapPos.copy(focusTarget).add(toCam);
           }
           const gapLook = new THREE.Vector3(
-            THREE.MathUtils.lerp(gapMid.x, focusTarget.x, 0.25),
-            gapMid.y - 0.35,
-            THREE.MathUtils.lerp(gapMid.z, focusTarget.z, 0.25),
+            THREE.MathUtils.lerp(gapMid.x, focusTarget.x, 0.22),
+            gapMid.y - 0.55,
+            THREE.MathUtils.lerp(gapMid.z, focusTarget.z, 0.22),
           );
           stdPos.lerp(gapPos, this.smoothGapBlend);
           stdLook.lerp(gapLook, this.smoothGapBlend);

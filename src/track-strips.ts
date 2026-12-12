@@ -58,7 +58,7 @@ const LIVING_ROOM_STRIPS: readonly TrackStrip[] = Object.freeze([
 
 const ROOF_GARDEN_STRIPS: readonly TrackStrip[] = Object.freeze([
   // Launch boost into 360° Pergola Fairy-Light loop (18..65.5)!
-  Object.freeze({ id: "rg-boost-pergola", kind: "boost", fromProgress: 3, toProgress: 16, lane: 1 }),
+  Object.freeze({ id: "rg-boost-pergola", kind: "boost", fromProgress: 3, toProgress: 20, lane: 1 }),
   Object.freeze({ id: "rg-magnet-trellis", kind: "magnet", fromProgress: 74, toProgress: 112, lane: 3 }),
   // Launch boost across Koi Pond open chasm (130.5..148.5)!
   Object.freeze({ id: "rg-boost-koi", kind: "boost", fromProgress: 112, toProgress: 128, lane: 2 }),

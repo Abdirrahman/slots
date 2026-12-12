@@ -17,8 +17,8 @@ export const TRACK_VIEW = Object.freeze({
   /** Distance between the moulded section seams, in Track progress. */
   sectionProgress: 7,
   roadThickness: 0.34,
-  kerbLane: 0.16,
-  kerbWidth: 0.34,
+  kerbLane: 0.04,
+  kerbWidth: 0.24,
   kerbHeight: 0.075,
   grooveWidth: 0.14,
   grooveLift: 0.009,

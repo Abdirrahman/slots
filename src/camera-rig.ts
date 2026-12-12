@@ -88,9 +88,9 @@ export class RaceCameraRig {
     this.restoreOccluded();
   }
 
-  /** True while the broadside 360° vertical loop panorama camera is blended in. */
+  /** True while a broadside stunt camera (360° vertical loop or open-abyss chasm jump) is blended in. */
   isStuntCameraActive(): boolean {
-    return this.stuntBlend > 0.22 && this.activeStuntCamKind === "loop";
+    return (this.stuntBlend > 0.22 && this.activeStuntCamKind === "loop") || this.smoothGapBlend > 0.25;
   }
 
   /** Hero garage showcase camera angled cleanly away from start gantry, lifting the car above the garage cards! */
@@ -286,41 +286,73 @@ export class RaceCameraRig {
     this.smoothBankRoll = THREE.MathUtils.lerp(this.smoothBankRoll, targetBank, 1 - Math.exp(-6 * frameSeconds));
     camera.up.set(Math.sin(this.smoothBankRoll), Math.cos(this.smoothBankRoll), 0);
 
-    let nearGap = activeStuntKind === "gap" || (followedCar?.gapAirTicks ?? 0) > 0;
-    if (!nearGap && followedCar !== undefined) {
+    let activeGapStunt = followedCar !== undefined ? stuntAt(track, followedCar.progress, "gap")?.stunt ?? null : null;
+    if (activeGapStunt === null && followedCar !== undefined) {
       for (const s of stuntsForTrack(track)) {
         if (s.kind !== "gap") continue;
         const dist = ((s.fromProgress - followedCar.progress) % track.length + track.length) % track.length;
-        if (dist > 0 && dist < 2.4) { nearGap = true; break; }
+        if (dist > 0 && dist < 5.5) { activeGapStunt = s; break; }
       }
     }
+    const nearGap = activeGapStunt !== null || activeStuntKind === "gap" || (followedCar?.gapAirTicks ?? 0) > 0;
     this.smoothGapBlend = THREE.MathUtils.lerp(
       this.smoothGapBlend,
       nearGap ? 1 : 0,
-      reducedMotion ? 1 : 1 - Math.exp(-(nearGap ? 12 : 6.5) * frameSeconds),
+      reducedMotion ? 1 : 1 - Math.exp(-(nearGap ? 11 : 6.5) * frameSeconds),
     );
 
     if (cameraMode === 0) {
-      // Mode 0 (DEFAULT): Punchy low Arcade Hero Chase; sweeps to a dramatic high side-3/4 angle across open chasm voids!
+      // Mode 0 (DEFAULT): Punchy low Arcade Hero Chase; sweeps to a midpoint open-abyss broadside view across chasm jumps
+      // so BOTH the takeoff edge AND landing deck, the open drop-off below, and ALL soaring cars stay cleanly framed!
       const fwdX = Math.sin(followedPose.heading);
       const fwdZ = Math.cos(followedPose.heading);
-      const rightX = Math.cos(followedPose.heading);
-      const rightZ = -Math.sin(followedPose.heading);
-      const toInterior = -followedPose.x * rightX - followedPose.z * rightZ;
-      const chasmSideSign = toInterior >= 0 ? 1 : -1;
-      const dist = THREE.MathUtils.lerp(3.9 + this.smoothBoostPullback * 0.7, 1.45, this.smoothGapBlend);
-      const height = THREE.MathUtils.lerp(1.62, 3.1, this.smoothGapBlend);
-      const sideOffset = chasmSideSign * 5.0 * this.smoothGapBlend;
-      const desiredPos = new THREE.Vector3(
-        followedPose.x - fwdX * dist + rightX * sideOffset + Math.sin(frameAt / 37) * shake,
-        followedPose.y + height + Math.sin(frameAt / 29) * shake,
-        followedPose.z - fwdZ * dist + rightZ * sideOffset + Math.cos(frameAt / 41) * shake,
+      const chaseDist = 3.9 + this.smoothBoostPullback * 0.7;
+      const stdPos = new THREE.Vector3(
+        followedPose.x - fwdX * chaseDist + Math.sin(frameAt / 37) * shake,
+        followedPose.y + 1.62 + Math.sin(frameAt / 29) * shake,
+        followedPose.z - fwdZ * chaseDist + Math.cos(frameAt / 41) * shake,
       );
-      camera.position.lerp(desiredPos, reducedMotion ? 1 : 1 - Math.exp(-15 * frameSeconds));
-      const lookX = THREE.MathUtils.lerp(aheadPose.x, focusTarget.x + fwdX * 3.4, this.smoothGapBlend);
-      const lookY = THREE.MathUtils.lerp(aheadPose.y + 0.58, Math.min(aheadPose.y, focusTarget.y) - 0.85, this.smoothGapBlend);
-      const lookZ = THREE.MathUtils.lerp(aheadPose.z, focusTarget.z + fwdZ * 3.4, this.smoothGapBlend);
-      camera.lookAt(lookX, lookY, lookZ);
+      const stdLook = new THREE.Vector3(aheadPose.x, aheadPose.y + 0.58, aheadPose.z);
+
+      if (this.smoothGapBlend > 0.02) {
+        const gapRef = activeGapStunt ?? stuntsForTrack(track).find((s) => s.kind === "gap") ?? null;
+        if (gapRef !== null) {
+          const pLaunch = sampleTrackPose(track, gapRef.fromProgress, 1.5);
+          const pLand = sampleTrackPose(track, gapRef.toProgress, 1.5);
+          const gapMid = new THREE.Vector3(
+            (pLaunch.x + pLand.x) * 0.5,
+            (pLaunch.y + pLand.y) * 0.5,
+            (pLaunch.z + pLand.z) * 0.5,
+          );
+          const gapDir = new THREE.Vector3(pLand.x - pLaunch.x, 0, pLand.z - pLaunch.z);
+          if (gapDir.lengthSq() < 0.01) gapDir.set(fwdX, 0, fwdZ);
+          gapDir.normalize();
+          const gapSide = new THREE.Vector3(gapDir.z, 0, -gapDir.x).normalize();
+          const toInterior = -gapMid.x * gapSide.x - gapMid.z * gapSide.z;
+          const sideSign = toInterior >= 0 ? 1 : -1;
+          // Position ~12.4u out on the open interior side & +4.2u elevated looking right at the midpoint between both edges!
+          const gapPos = new THREE.Vector3(
+            gapMid.x + gapSide.x * sideSign * 12.4 - gapDir.x * 2.2,
+            gapMid.y + 4.2,
+            gapMid.z + gapSide.z * sideSign * 12.4 - gapDir.z * 2.2,
+          );
+          // Clamp minimum distance from the followed car so no car ever looms oversized or clips the frame edge!
+          const toCam = gapPos.clone().sub(focusTarget);
+          if (toCam.length() < 9.5) {
+            toCam.normalize().multiplyScalar(9.5);
+            gapPos.copy(focusTarget).add(toCam);
+          }
+          const gapLook = new THREE.Vector3(
+            THREE.MathUtils.lerp(gapMid.x, focusTarget.x, 0.25),
+            gapMid.y - 0.35,
+            THREE.MathUtils.lerp(gapMid.z, focusTarget.z, 0.25),
+          );
+          stdPos.lerp(gapPos, this.smoothGapBlend);
+          stdLook.lerp(gapLook, this.smoothGapBlend);
+        }
+      }
+      camera.position.lerp(stdPos, reducedMotion ? 1 : 1 - Math.exp(-13 * frameSeconds));
+      camera.lookAt(stdLook);
     } else if (cameraMode === 1) {
       // Mode 1: Ultra-low Bumper asphalt-skimming speed cam
       const fwdX = Math.sin(followedPose.heading);

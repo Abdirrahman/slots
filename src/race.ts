@@ -722,7 +722,7 @@ function proposeCar(race: RaceState, car: CarState, input: CarInput | undefined,
     if (activeLoop !== null && (activeLoop.stunt.kind === "loop" || activeLoop.stunt.kind === "corkscrew")) {
       const climbSine = Math.sin(activeLoop.fraction * Math.PI * 2);
       const voltScale = car.profile.topSpeedPerSecond / 18;
-      const baseGravity = (activeLoop.stunt.kind === "loop" ? 10.8 : 8.2) * voltScale * voltScale;
+      const baseGravity = (activeLoop.stunt.kind === "loop" ? 9.0 : 7.8) * voltScale * voltScale;
       const dragScale = climbSine > 0 && (boosting || slingshotting) ? 0.35 : 1;
       speed = clamp(speed - climbSine * baseGravity * dragScale * TICK_SECONDS, 0, unrestricted * 1.12);
     }

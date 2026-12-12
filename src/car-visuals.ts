@@ -485,13 +485,13 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
     const snapDir = trans === null ? 0 : trans.to - trans.from;
     const laneLean = snapDir * snapWave * -0.145;
     const laneYaw = snapDir * snapWave * (trans?.phase === "returning" ? -0.16 : 0.16);
-    const sideJolt = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.28 : 0;
-    const sideShift = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.24 : 0;
+    const sideJolt = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.18 : 0;
+    const sideShift = sideBarging ? Math.sin(((state.bargeTicks ?? 0) / 10) * Math.PI) * 0.10 : 0;
     // GrooveRider fishtail: rear swings progressively around the front slot pin as deslotPressure climbs
     const pressureFrac = Math.min(1, state.deslotPressure / 0.45);
     const fishtailSign = state.lane >= 2 ? 1 : -1;
     const fishtailYaw = deslotting
-      ? fishtailSign * (pressureFrac * 0.38 + Math.sin(opts.elapsedSeconds * 46) * pressureFrac * 0.07)
+      ? fishtailSign * (pressureFrac * 0.22 + Math.sin(opts.elapsedSeconds * 46) * pressureFrac * 0.05)
       : 0;
     const cornerJitter = deslotting ? Math.sin(opts.elapsedSeconds * 58) * Math.min(0.065, state.deslotPressure * 0.16) : 0;
     model.rotation.z = THREE.MathUtils.lerp(model.rotation.z, laneLean + cornerJitter + sideJolt, 1 - Math.exp(-18 * opts.frameSeconds));

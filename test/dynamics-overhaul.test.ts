@@ -673,26 +673,28 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     }
     expect(coastStalled).toBe(true);
 
-    for (const voltage of [3, 6, 9] as const) {
-      for (const track of [DINING_LOOP_TRACK, KITCHEN_BLITZ_TRACK, LIVING_ROOM_TRACK, ROOF_GARDEN_TRACK]) {
-        let boostRun = createRace({
-          track,
-          configuration: { laps: 1, rules: "club", assist: false, voltage },
-          seed: 17,
-          cars: [{ id: "p", lane: 1, progress: 0, speed: 0, profile: raceCarProfile("r2-car-club", voltage) }],
-        });
-        let loopCleared = false;
-        let loopStalled = false;
-        for (let t = 0; t < 500; t++) {
-          const step = advanceRace(boostRun, { p: { throttle: 1 } });
-          boostRun = step.state;
-          if (step.events.some((e) => e.type === "stunt_bonus" && e.kind === "loop")) { loopCleared = true; break; }
-          if (step.events.some((e) => e.type === "crash" && e.cause === "deslot" && e.sourceId.includes("loop"))) {
-            loopStalled = true; break;
+    // Exhaustive 20-car x 3-voltage (3V/6V/9V) x 3 opening-loop circuits (180 standing-start runs!):
+    // EVERY car in the 20-car roster (including heavy muscle cars Hammer 22, Rescue Chief 9, Midnight Viper, Interceptor 22)
+    // clears Dining, Kitchen, AND Roof Garden's opening 360° loops at 3V/6V/9V on full throttle + Boost Strip Lane 1!
+    for (const car of RACING_CAR_ASSETS) {
+      for (const voltage of [3, 6, 9] as const) {
+        for (const track of [DINING_LOOP_TRACK, KITCHEN_BLITZ_TRACK, ROOF_GARDEN_TRACK]) {
+          let boostRun = createRace({
+            track,
+            configuration: { laps: 1, rules: "club", assist: false, voltage },
+            seed: 19,
+            cars: [{ id: "p", lane: 1, progress: 0, speed: 0, profile: raceCarProfile(car.id, voltage) }],
+          });
+          let loopCleared = false;
+          let loopStalled = false;
+          for (let t = 0; t < 420; t++) {
+            const step = advanceRace(boostRun, { p: { throttle: 1 } });
+            boostRun = step.state;
+            if (step.events.some((e) => e.type === "stunt_bonus" && e.kind === "loop")) { loopCleared = true; break; }
+            if (step.events.some((e) => e.type === "crash" && e.cause === "deslot" && e.sourceId.includes("loop"))) {
+              loopStalled = true; break;
+            }
           }
-        }
-        // Only check early-lap loops from standing start (Living Room loop is at p=261 after corners)
-        if (track.id !== "living-room-gp") {
           expect(loopStalled).toBe(false);
           expect(loopCleared).toBe(true);
         }

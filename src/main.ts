@@ -2141,7 +2141,7 @@ function updateRaceMeters(state: ServerSnapshotMessage["state"], localCarState: 
   const alreadyAirborne = (localCarState.jumpTicks ?? 0) > 0 || (localCarState.gapAirTicks ?? 0) > 0;
   laneLockWarning.hidden = lockTicks <= 0 || alreadyAirborne;
   if (lockTicks > 0 && !alreadyAirborne) {
-    laneLockWarning.textContent = `LANE LOCKED · ${(lockTicks * TICK_SECONDS).toFixed(1)}s (SHIFT TO JUMP!)`;
+    laneLockWarning.textContent = `LOCKED ${(lockTicks * TICK_SECONDS).toFixed(1)}s · SHIFT TO JUMP`;
   }
   deslotWarning.hidden = localCarState.deslotPressure <= 0;
 }

@@ -753,28 +753,53 @@ export function buildBedroomRoom(
   dresserTop.receiveShadow = true;
   room.add(dresser, dresserTop);
 
-  // GIANT HIGH-TOP CANVAS SNEAKER nestled cleanly DOWN in the OPEN ABYSS (x: -4, z: 22.8, scaled so it never blocks camera!)
+  // DETAILED GIANT HIGH-TOP CANVAS SNEAKER (vulcanized sole, black foxing stripe, white toe cap, tongue & criss-cross laces!)
+  // Positioned cleanly down in the open bed-to-dresser chasm (z = 21.8) so it reads unmistakably from the midpoint jump cam!
   const sneaker = new THREE.Group();
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf2eee4, roughness: 0.65 });
-  const canvasShoeMat = new THREE.MeshStandardMaterial({ color: 0xd83b32, roughness: 0.85 });
-  const sole = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.9, 9.2), soleMat);
-  sole.position.y = 0.45;
-  const upper = new THREE.Mesh(new THREE.BoxGeometry(4.1, 2.0, 7.6), canvasShoeMat);
-  upper.position.set(0, 1.8, -0.5);
-  const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.95, 2.0, 14), canvasShoeMat);
-  collar.position.set(0, 3.2, -2.2);
-  const toeCap = new THREE.Mesh(new THREE.SphereGeometry(2.05, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), soleMat);
-  toeCap.position.set(0, 0.9, 3.3);
-  sneaker.add(sole, upper, collar, toeCap);
-  sneaker.scale.setScalar(0.84);
-  sneaker.position.set(-4.0, 0, 20.6);
-  sneaker.rotation.y = 0.52;
+  const soleMat = new THREE.MeshStandardMaterial({ color: 0xf4f0e6, roughness: 0.62 });
+  const foxingMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.55 });
+  const canvasShoeMat = new THREE.MeshStandardMaterial({ color: 0xd83b32, roughness: 0.84 });
+  const laceMat = new THREE.MeshStandardMaterial({ color: 0xfcfaf2, roughness: 0.6 });
+  const eyeletMat = new THREE.MeshStandardMaterial({ color: 0xcbd4dc, metalness: 0.85, roughness: 0.25 });
+  const sole = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.95, 9.4), soleMat);
+  sole.position.y = 0.48;
+  const foxing = new THREE.Mesh(new THREE.BoxGeometry(4.26, 0.16, 9.46), foxingMat);
+  foxing.position.y = 0.72;
+  const upper = new THREE.Mesh(new THREE.BoxGeometry(3.85, 2.0, 7.2), canvasShoeMat);
+  upper.position.set(0, 1.88, -0.7);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.9, 2.3, 16), canvasShoeMat);
+  collar.position.set(0, 3.25, -2.5);
+  const tongue = new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.2, 0.45), laceMat);
+  tongue.position.set(0, 3.15, -0.2);
+  tongue.rotation.x = 0.42;
+  const toeCap = new THREE.Mesh(new THREE.SphereGeometry(1.96, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52), soleMat);
+  toeCap.position.set(0, 0.94, 3.0);
+  // Crisp white criss-cross shoelaces & silver eyelets along the vamp
+  for (let l = 0; l < 5; l++) {
+    const lz = 1.9 - l * 0.62;
+    const ly = 2.25 + l * 0.24;
+    const lace = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.16, 0.22), laceMat);
+    lace.position.set(0, ly, lz);
+    lace.rotation.y = l % 2 === 0 ? 0.18 : -0.18;
+    const eyeL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.12, 8), eyeletMat);
+    eyeL.position.set(-1.12, ly, lz);
+    const eyeR = eyeL.clone(); eyeR.position.x = 1.12;
+    sneaker.add(lace, eyeL, eyeR);
+  }
+  // White ankle star patch on the outer canvas side
+  const patch = new THREE.Mesh(new THREE.CircleGeometry(0.68, 16), laceMat);
+  patch.position.set(1.88, 3.2, -2.4);
+  patch.rotation.y = Math.PI / 2;
+  sneaker.add(sole, foxing, upper, collar, tongue, toeCap, patch);
+  sneaker.scale.setScalar(0.76);
+  sneaker.position.set(-4.2, 0, 21.8);
+  sneaker.rotation.y = 1.25;
   room.add(sneaker);
 
   const blockSpecs: [number, number, number, number, string, string][] = [
-    [-7.8, 1.8, 16.5, 3.6, "#e8543d", "A"],
-    [0.8, 1.7, 23.2, 3.4, "#f4b938", "B"],
-    [1.6, 1.7, 16.0, 3.4, "#3aa874", "C"],
+    [-7.8, 1.5, 19.2, 3.0, "#e8543d", "A"],
+    [0.6, 1.45, 22.8, 2.9, "#f4b938", "B"],
+    [0.8, 1.45, 18.0, 2.9, "#3aa874", "C"],
     [22, 1.8, -36, 3.6, "#468ce0", "G"],
   ];
   for (const [bx, by, bz, s, col, letter] of blockSpecs) {

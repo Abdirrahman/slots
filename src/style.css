@@ -261,7 +261,7 @@ body[data-risk="true"] .stage-vignette { box-shadow: inset 0 -85px 110px #ff4e46
 .effect-list li[data-effect="magnet"] { color: #56f5b0; border-color: #56f5b088; }
 .effect-list li[data-effect="locked"] { color: #e2b4ff; border-color: #c584ffbb; background: #2c1646e8; }
 .zap-incoming-warning { margin-top: 6px; padding: 7px 10px; border-left: 3px solid var(--gold); background: #482c0de8; color: #fff1a8; font-size: 10px; font-weight: 900; letter-spacing: .04em; }
-.lane-lock-warning { margin-top: 6px; padding: 7px 10px; border-left: 3px solid var(--violet); background: #2c1644e8; color: #ebd4ff; font-size: 10px; font-weight: 800; }
+.lane-lock-warning { margin-top: 6px; padding: 6px 10px; border-left: 3px solid var(--violet); background: #2c1644e8; color: #ebd4ff; font-size: 9px; font-weight: 800; white-space: nowrap; }
 .deslot-warning { margin-top: 6px; padding: 7px 10px; border-left: 3px solid var(--danger); background: #521d26e0; color: #ffc0b8; font-size: 10px; font-weight: 800; }
 
 /* Sculpted PS2 GrooveRider Curved SVG Tachometer & Action Dock (bottom-right) */
@@ -317,7 +317,7 @@ body[data-boost="true"] #speed-value { background: linear-gradient(180deg, #ffff
 .launch-readout { font-family: var(--mono); font-size: 9px; color: #a7c2d4; }
 .launch-hud[data-zone="perfect"] .launch-readout { color: var(--mint); font-weight: 800; }
 
-.race-callout { position: absolute; z-index: 6; top: 38%; left: 50%; width: min(76vw, 920px); transform: translate(-50%, -50%) skewX(-6deg); text-align: center; color: var(--signal); font-family: var(--display); font-weight: 900; font-style: italic; font-size: clamp(46px, 8vw, 118px); line-height: .94; text-transform: uppercase; text-shadow: 4px 5px 0 #061321, 0 8px 46px #000a; pointer-events: none; }
+.race-callout { position: absolute; z-index: 6; top: 21%; left: 50%; width: min(76vw, 920px); transform: translate(-50%, -50%) skewX(-6deg); text-align: center; color: var(--signal); font-family: var(--display); font-weight: 900; font-style: italic; font-size: clamp(32px, 5.2vw, 72px); line-height: .94; text-transform: uppercase; text-shadow: 3px 4px 0 #061321, 0 8px 36px #000a; pointer-events: none; }
 .race-callout:empty { display: none; }
 .race-callout::after { content: attr(data-detail); display: block; margin-top: 12px; color: var(--white); font-family: "Trebuchet MS", Arial, sans-serif; font-style: normal; font-size: 13px; font-weight: 900; letter-spacing: .3em; text-shadow: 0 3px 10px var(--navy); }
 .race-callout[data-kind="go"] { color: var(--cyan); }

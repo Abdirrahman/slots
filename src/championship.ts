@@ -46,7 +46,7 @@ export const CHAMPIONSHIP_TIERS: readonly ChampionshipTier[] = Object.freeze([
     laps: 4,
     prerequisite: "6v",
     tracks: Object.freeze(["dining-loop-gp", "bedroom-stunt-run", "kitchen-counter-blitz", "living-room-gp", "roof-garden-dusk", "workshop-bench"] as const),
-    rewardTitle: "GrooveRider Grand Champion Trophy + Crown 07 Gold Unlocked!",
+    rewardTitle: "Grand Prix Champion Trophy + Crown 07 Gold Unlocked!",
     rewardCarIds: Object.freeze(["r2-car-club-gold"] as const),
   }),
 ]);
@@ -91,6 +91,8 @@ export interface CareerProgress {
   readonly unlockedCars: readonly string[];
   readonly medals: Readonly<Record<string, MedalTier>>;
   readonly totalWins: number;
+  /** Recorded cup instance IDs so retrying a completed finale NEVER double-counts career wins! */
+  readonly recordedCupIds: readonly string[];
 }
 
 const CAREER_KEY = "slots:grooverider-career-v1";
@@ -101,6 +103,7 @@ export const DEFAULT_CAREER: CareerProgress = Object.freeze({
   unlockedCars: Object.freeze([]),
   medals: Object.freeze({}),
   totalWins: 0,
+  recordedCupIds: Object.freeze([]),
 });
 
 export interface StorageLike {
@@ -129,7 +132,10 @@ export function readCareer(storage: Pick<StorageLike, "getItem">): CareerProgres
     const totalWins = typeof parsed.totalWins === "number" && Number.isFinite(parsed.totalWins) && parsed.totalWins >= 0
       ? Math.floor(parsed.totalWins)
       : 0;
-    return { completedTiers, unlockedCars, medals, totalWins };
+    const recordedCupIds = Array.isArray(parsed.recordedCupIds)
+      ? parsed.recordedCupIds.filter((id): id is string => typeof id === "string")
+      : [];
+    return { completedTiers, unlockedCars, medals, totalWins, recordedCupIds };
   } catch {
     return DEFAULT_CAREER;
   }
@@ -182,17 +188,26 @@ export function isCarUnlocked(career: CareerProgress, carId: string): boolean {
 export function recordTierVictory(
   storage: StorageLike,
   tierId: ChampionshipTierId,
+  cupInstanceId?: string,
 ): { readonly progress: CareerProgress; readonly newlyUnlocked: boolean; readonly rewardTitle: string } {
   const tier = CHAMPIONSHIP_TIERS.find((t) => t.id === tierId) ?? CHAMPIONSHIP_TIERS[0]!;
   const current = readCareer(storage);
+  // Idempotent per cup instance: retrying the finale after already winning this cup never duplicates totalWins!
+  if (cupInstanceId !== undefined && current.recordedCupIds.includes(cupInstanceId)) {
+    return { progress: current, newlyUnlocked: false, rewardTitle: tier.rewardTitle };
+  }
   const newlyUnlocked = !current.completedTiers.includes(tierId);
   const completedTiers = newlyUnlocked ? [...current.completedTiers, tierId] : current.completedTiers;
   const unlockedSet = new Set([...current.unlockedCars, ...tier.rewardCarIds]);
+  const recordedCupIds = cupInstanceId !== undefined
+    ? [...current.recordedCupIds.slice(-31), cupInstanceId]
+    : current.recordedCupIds;
   const next: CareerProgress = {
     completedTiers,
     unlockedCars: [...unlockedSet],
     medals: current.medals,
     totalWins: current.totalWins + 1,
+    recordedCupIds,
   };
   saveCareer(storage, next);
   return { progress: next, newlyUnlocked, rewardTitle: tier.rewardTitle };
@@ -225,6 +240,8 @@ export function recordTimeTrialMedal(
 }
 
 export interface ActiveChampionship {
+  /** Stable per-cup-run identifier so final-round retries NEVER double-count a career cup victory! */
+  readonly cupInstanceId: string;
   readonly tier: ChampionshipTier;
   round: number;
   roundFinished: boolean;
@@ -300,9 +317,13 @@ export function prepareResumedChampionship(cup: ActiveChampionship): ActiveChamp
   return cup;
 }
 
+let cupInstanceCounter = 0;
+
 export function startChampionship(tierId: ChampionshipTierId): ActiveChampionship {
   const tier = CHAMPIONSHIP_TIERS.find((t) => t.id === tierId) ?? CHAMPIONSHIP_TIERS[0]!;
+  cupInstanceCounter += 1;
   return {
+    cupInstanceId: `cup-${tier.id}-${Date.now()}-${cupInstanceCounter}`,
     tier,
     round: 0,
     roundFinished: false,
@@ -316,6 +337,7 @@ export function startChampionship(tierId: ChampionshipTierId): ActiveChampionshi
 export function saveActiveChampionship(storage: Pick<StorageLike, "setItem">, cup: ActiveChampionship): void {
   try {
     storage.setItem(ACTIVE_CUP_KEY, JSON.stringify({
+      cupInstanceId: cup.cupInstanceId,
       tierId: cup.tier.id,
       round: cup.round,
       roundFinished: cup.roundFinished,
@@ -332,6 +354,7 @@ export function readActiveChampionship(storage: Pick<StorageLike, "getItem">): A
     const raw = storage.getItem(ACTIVE_CUP_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as {
+      cupInstanceId?: unknown;
       tierId?: unknown;
       round?: unknown;
       roundFinished?: unknown;
@@ -342,6 +365,9 @@ export function readActiveChampionship(storage: Pick<StorageLike, "getItem">): A
     };
     const tier = CHAMPIONSHIP_TIERS.find((t) => t.id === parsed.tierId);
     if (tier === undefined) return null;
+    const cupInstanceId = typeof parsed.cupInstanceId === "string" && parsed.cupInstanceId.length > 0
+      ? parsed.cupInstanceId
+      : `cup-${tier.id}-legacy`;
     const round = typeof parsed.round === "number" && Number.isInteger(parsed.round) && parsed.round >= 0 && parsed.round < tier.tracks.length
       ? parsed.round : 0;
     const roundFinished = parsed.roundFinished === true;
@@ -362,7 +388,7 @@ export function readActiveChampionship(storage: Pick<StorageLike, "getItem">): A
     const completedRaceIds = Array.isArray(parsed.completedRaceIds)
       ? parsed.completedRaceIds.filter((x): x is string => typeof x === "string")
       : [];
-    const cup: ActiveChampionship = { tier, round, roundFinished, retriesLeft, roundScores, scores: {}, completedRaceIds };
+    const cup: ActiveChampionship = { cupInstanceId, tier, round, roundFinished, retriesLeft, roundScores, scores: {}, completedRaceIds };
     recomputeCupScores(cup);
     if (Object.keys(cup.scores).length === 0 && parsed.scores && typeof parsed.scores === "object") {
       for (const [k, v] of Object.entries(parsed.scores as Record<string, unknown>)) {

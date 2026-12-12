@@ -853,7 +853,26 @@ export function buildBedroomRoom(
   posterFrame.position.set(-14, 23, -51.4);
   const poster = new THREE.Mesh(new THREE.PlaneGeometry(24, 14.5), new THREE.MeshStandardMaterial({ map: posterTex, roughness: 0.48 }));
   poster.position.set(-14, 23, -50.95);
-  room.add(posterFrame, poster);
+  // Tall bedroom walnut bookcase with stacked colorful book spines along the north-east wall
+  const shelfFrame = new THREE.Mesh(new THREE.BoxGeometry(16, 22, 4.2), woodMat);
+  shelfFrame.position.set(22, 11, -49.2);
+  const bookPalette = [0xd9483b, 0x3b78b8, 0xe8a838, 0x3c8f62, 0x8e56b2, 0xe06e42];
+  for (let row = 0; row < 3; row++) {
+    const sy = 5.5 + row * 6.0;
+    const recess = new THREE.Mesh(new THREE.BoxGeometry(14.4, 4.8, 0.4), new THREE.MeshStandardMaterial({ color: 0x3d2412, roughness: 0.85 }));
+    recess.position.set(22, sy, -47.0);
+    room.add(recess);
+    for (let b = 0; b < 7; b++) {
+      const bh = 3.2 + ((row * 3 + b * 5) % 4) * 0.35;
+      const book = new THREE.Mesh(
+        new THREE.BoxGeometry(1.55, bh, 1.4),
+        new THREE.MeshStandardMaterial({ color: bookPalette[(row * 5 + b) % bookPalette.length]!, roughness: 0.65 }),
+      );
+      book.position.set(16.2 + b * 1.9, sy - 2.3 + bh * 0.5, -46.8);
+      room.add(book);
+    }
+  }
+  room.add(posterFrame, poster, shelfFrame);
 
   scene.add(room);
   return createRoomAtmosphere(scene, renderer, initialMood, {
@@ -946,12 +965,32 @@ export function buildKitchenRoom(
   loopBackCab.position.set(8, 4.4, -49);
   const loopBackTop = new THREE.Mesh(new THREE.BoxGeometry(49, 0.75, 9.8), graniteMat);
   loopBackTop.position.set(8, 9.15, -49);
-  // Glowing kitchen oven / range right behind the 360° loop!
-  const ovenWindowMat = new THREE.MeshStandardMaterial({ color: 0xffe4a8, emissive: 0xff8c28, emissiveIntensity: 1.8, roughness: 0.25 });
+  // Glowing kitchen oven / range with dark frame bezel, wire-rack lines & stovetop kettle right behind the 360° loop!
+  const ovenWindowMat = new THREE.MeshStandardMaterial({ color: 0xffe4a8, emissive: 0xff8c28, emissiveIntensity: 1.55, roughness: 0.25 });
   const ovenBody = new THREE.Mesh(new THREE.BoxGeometry(12, 8.8, 9.4), chrome);
   ovenBody.position.set(2, 4.4, -48.6);
-  const ovenGlass = new THREE.Mesh(new THREE.BoxGeometry(8.8, 4.6, 0.4), ovenWindowMat);
-  ovenGlass.position.set(2, 4.8, -43.8);
+  const ovenBezel = new THREE.Mesh(new THREE.BoxGeometry(9.6, 5.4, 0.42), new THREE.MeshStandardMaterial({ color: 0x1b222a, roughness: 0.4, metalness: 0.5 }));
+  ovenBezel.position.set(2, 4.8, -43.92);
+  const ovenGlass = new THREE.Mesh(new THREE.BoxGeometry(8.6, 4.4, 0.46), ovenWindowMat);
+  ovenGlass.position.set(2, 4.8, -43.82);
+  const ovenHandle = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.36, 0.55), new THREE.MeshStandardMaterial({ color: 0xd4e0ea, metalness: 0.8, roughness: 0.22 }));
+  ovenHandle.position.set(2, 7.85, -43.45);
+  const rackMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1a, roughness: 0.45, metalness: 0.6 });
+  for (const ry of [3.7, 5.1, 6.2]) {
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.14, 0.52), rackMat);
+    rack.position.set(2, ry, -43.76);
+    room.add(rack);
+  }
+  // Retro stainless kettle & glowing 2-slot chrome toaster on the back granite countertop
+  const kettle = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.85, 2.5, 14), chrome);
+  kettle.position.set(14.5, 10.75, -47.2);
+  const kettleHandle = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.18, 8, 12, Math.PI), new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.5 }));
+  kettleHandle.position.set(14.5, 12.0, -47.2);
+  const backToaster = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.2, 2.2), chrome);
+  backToaster.position.set(21.5, 10.6, -47.0);
+  const toastGlow = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 0.9), new THREE.MeshStandardMaterial({ color: 0xffa63b, emissive: 0xff6218, emissiveIntensity: 2.2 }));
+  toastGlow.position.set(21.5, 11.74, -47.0);
+  room.add(ovenBezel, ovenHandle, kettle, kettleHandle, backToaster, toastGlow);
   const rangeHood = new THREE.Mesh(new THREE.ConeGeometry(7.2, 6.5, 4), chrome);
   rangeHood.rotation.y = Math.PI / 4;
   rangeHood.position.set(2, 24.5, -48.2);
@@ -1211,7 +1250,11 @@ export function buildLivingRoom(
   const lCanvas = new THREE.Mesh(new THREE.PlaneGeometry(16, 10), new THREE.MeshStandardMaterial({ map: loungeArtTex, roughness: 0.55 }));
   lCanvas.position.set(-22, 21, 54.7);
   lCanvas.rotation.y = Math.PI;
-  room.add(lFrame, lCanvas);
+  // Second sofa throw pillow + warm teal accent pillow for richer lounge silhouette
+  const throwPillowB = new THREE.Mesh(new THREE.BoxGeometry(4.6, 4.4, 1.8), new THREE.MeshStandardMaterial({ color: 0x2f7d86, roughness: 0.84 }));
+  throwPillowB.position.set(10.5, 9.2, 30.8);
+  throwPillowB.rotation.set(-0.18, 0.3, -0.14);
+  room.add(lFrame, lCanvas, throwPillowB);
 
   // Brick Fireplace Hearth along the West Wall behind the North-South 360° Fireplace Loop!
   const brickMat = new THREE.MeshStandardMaterial({ map: brickWallTex(4, 4), roughness: 0.88 });
@@ -1270,42 +1313,63 @@ export function buildRoofGardenRoom(
     }
   }, 12, 10);
 
-  // Twilight dusk sky walls + distant glowing city skyline silhouettes
-  const skyTex = canvasTex(512, 256, (ctx) => {
-    const g = ctx.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0, "#1c2848");
-    g.addColorStop(0.52, "#4c3b62");
-    g.addColorStop(0.82, "#c86c4e");
-    g.addColorStop(1, "#e89a5a");
+  // Seamless 360° outdoor twilight sky dome (unlit MeshBasicMaterial BackSide — ZERO indoor ceiling, white trim, or wall seams!)
+  const skyTex = canvasTex(1024, 512, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 0, 320);
+    g.addColorStop(0, "#0b142c");
+    g.addColorStop(0.28, "#1b264e");
+    g.addColorStop(0.55, "#4c3564");
+    g.addColorStop(0.76, "#a44f5c");
+    g.addColorStop(0.91, "#e5894f");
+    g.addColorStop(1, "#f2b268");
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 512, 256);
-    // Distant city buildings + warm window specks
+    ctx.fillRect(0, 0, 1024, 512);
+    // Crisp twilight stars in the upper zenith sky
     const rng = seeded(104);
-    ctx.fillStyle = "#1a2034";
-    for (let x = 0; x < 512; x += 28) {
-      const h = 38 + rng() * 68;
-      ctx.fillRect(x, 256 - h, 24, h);
-      ctx.fillStyle = "#ffd97d";
-      for (let wy = 256 - h + 8; wy < 246; wy += 12) {
-        if (rng() > 0.35) ctx.fillRect(x + 5, wy, 4, 5);
-        if (rng() > 0.35) ctx.fillRect(x + 14, wy, 4, 5);
-      }
-      ctx.fillStyle = "#1a2034";
+    for (let s = 0; s < 140; s++) {
+      const sx = rng() * 1024;
+      const sy = rng() * 175;
+      const sr = 0.8 + rng() * 1.6;
+      ctx.fillStyle = `rgba(255,248,225,${(0.35 + rng() * 0.65).toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(sx, sy, sr, 0, Math.PI * 2); ctx.fill();
     }
-  }, 2, 1);
+    // Glowing twilight crescent moon
+    ctx.fillStyle = "#fff4d2";
+    ctx.beginPath(); ctx.arc(760, 118, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#1d2850";
+    ctx.beginPath(); ctx.arc(768, 113, 14, 0, Math.PI * 2); ctx.fill();
+    // Distant silhouetted city skyline wrapping cleanly around the horizon band (y = 205..320)
+    ctx.fillStyle = "#161d34";
+    ctx.fillRect(0, 290, 1024, 222);
+    for (let x = 0; x < 1024; x += 26) {
+      const h = 34 + rng() * 78;
+      const topY = 294 - h;
+      ctx.fillStyle = rng() > 0.5 ? "#171f36" : "#1e2640";
+      ctx.fillRect(x, topY, 22, h + 12);
+      ctx.fillStyle = "#ffd97d";
+      for (let wy = topY + 8; wy < 284; wy += 11) {
+        if (rng() > 0.42) ctx.fillRect(x + 4, wy, 4, 5);
+        if (rng() > 0.42) ctx.fillRect(x + 13, wy, 4, 5);
+      }
+    }
+  }, 1, 1);
 
   const room = new THREE.Group();
   room.name = "roof-garden-dusk";
-  makeRoomBox(
-    room,
-    152,
-    46,
-    118,
-    new THREE.MeshStandardMaterial({ map: skyTex, roughness: 0.95, emissive: new THREE.Color(0x2a2440), emissiveIntensity: 0.25 }),
+  // Open-air cedar rooftop deck floor
+  const deckFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(152, 118),
     new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.68 }),
-    new THREE.MeshStandardMaterial({ color: 0x1a2644, roughness: 1 }),
-    0,
   );
+  deckFloor.rotation.x = -Math.PI / 2;
+  deckFloor.receiveShadow = true;
+  // Seamless spherical twilight sky dome enclosing the open-air rooftop with zero ceiling seams!
+  const skyDome = new THREE.Mesh(
+    new THREE.SphereGeometry(185, 40, 24),
+    new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false }),
+  );
+  skyDome.position.set(0, -14, 0);
+  room.add(deckFloor, skyDome);
 
   // Brick rooftop parapet walls enclosing the terrace
   const brickMat = new THREE.MeshStandardMaterial({ map: brickWallTex(10, 2), roughness: 0.85 });

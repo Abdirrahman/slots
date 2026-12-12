@@ -25,6 +25,7 @@ import {
   undoCupCurrentRound,
 } from "../src/championship";
 import { CrashWreckManager } from "../src/crash-physics";
+import { computeCorkscrewCameraPose } from "../src/camera-rig";
 import { formatArcadeEventToast, selectPriorityBanner } from "../src/hud";
 import { parseServerMessage, type ServerMessage } from "../src/multiplayer-client";
 import { sampleTrackPose } from "../src/presentation";
@@ -54,6 +55,7 @@ import {
   type Track,
 } from "../src/race";
 import { stripsForTrack } from "../src/track-strips";
+import { computePylonPlacements } from "../src/track-view";
 import { Room } from "../src/room";
 import { createGameServer } from "../src/server";
 
@@ -549,7 +551,61 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
         expect(lMax / lMin).toBeLessThan(2.9);
         expect(lMaxDeg).toBeLessThan(8.5);
       }
+
+      // 4) Zero pylon-vs-furniture penetration: NO track support post ever pierces a tabletop, sofa, counter, bed, or terrace!
+      const pylons = computePylonPlacements(track);
+      for (const p of pylons) {
+        for (const box of boxes) {
+          if (p.x > box.minX - 0.1 && p.x < box.maxX + 0.1 && p.z > box.minZ - 0.1 && p.z < box.maxZ + 0.1) {
+            expect(p.baseY).toBeGreaterThanOrEqual(box.topY - 0.05);
+          }
+        }
+      }
     }
+  });
+
+  test("Bedroom 360° corkscrew camera has ZERO track-ribbon occlusion across 928 frames (all 4 lanes)", async () => {
+    const context = new Proxy({}, {
+      get: (_target, prop) => (prop === "canvas" ? {} : () => undefined),
+      set: () => true,
+    });
+    const element = { width: 0, height: 0, getContext: () => context, addEventListener: () => undefined };
+    (globalThis as Record<string, unknown>).document ??= { createElement: () => element };
+    const THREE = await import("three");
+    const { buildTrackView } = await import("../src/track-view");
+    const view = buildTrackView(BEDROOM_STUNT_TRACK);
+    view.group.updateMatrixWorld(true);
+    const roadMeshes: InstanceType<typeof THREE.Mesh>[] = [];
+    view.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh)) {
+        roadMeshes.push(obj);
+      }
+    });
+    const raycaster = new THREE.Raycaster();
+    const dir = new THREE.Vector3();
+    let totalFrames = 0;
+    let occludedFrames = 0;
+    // Sweep 232 steps x 4 lanes = 928 frames across the entire Bedroom 360° corkscrew (progress 263..339)
+    for (const lane of [0, 1, 2, 3]) {
+      for (let i = 0; i < 232; i++) {
+        const progress = 263 + (i / 231) * (339 - 263);
+        const pose = sampleTrackPose(BEDROOM_STUNT_TRACK, progress, lane);
+        const up = pose.frame!.up;
+        const target = new THREE.Vector3(pose.x + up[0] * 0.45, pose.y + up[1] * 0.45, pose.z + up[2] * 0.45);
+        const cam = computeCorkscrewCameraPose(pose, target);
+        dir.copy(target).sub(cam.position);
+        const dist = dir.length();
+        dir.divideScalar(dist);
+        raycaster.set(cam.position, dir);
+        raycaster.near = 0.05;
+        raycaster.far = dist - 0.35;
+        const hits = raycaster.intersectObjects(roadMeshes, false);
+        totalFrames += 1;
+        if (hits.length > 0) occludedFrames += 1;
+      }
+    }
+    expect(totalFrames).toBe(928);
+    expect(occludedFrames).toBe(0);
   });
 
   test("360° loop, helical corkscrew, and bounded chasm flight enforce speed, block midair braking freezes, and dodge zaps", () => {
@@ -557,6 +613,8 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     const slow = clubRace(DINING_LOOP_TRACK, [{ id: "slow", lane: 1, progress: 67, speed: 4 }]);
     const stalled = advanceRace(slow, { slow: { throttle: 0 } });
     expect(stalled.events.some((e) => e.type === "crash" && e.carId === "slow" && e.cause === "deslot")).toBe(true);
+    // Smart stunt crash respawn: crashing inside a loop snaps respawnProgress safely upright before loop entry (41 - 3 = 38)!
+    expect(stalled.state.cars[0]!.respawnProgress).toBeCloseTo(38, 1);
 
     const fast = clubRace(DINING_LOOP_TRACK, [{ id: "fast", lane: 1, progress: 92.6, speed: 17 }]);
     const cleared = advanceRace(fast, { fast: { throttle: 1 } });
@@ -778,10 +836,14 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     expect(mDrop.getPosition("car-2")).not.toBeNull();
   });
 
-  test("Career enforces 3V->6V->9V tier & Special Edition unlocks, persists active cups, and spans 7 rooms + Protocol v12", () => {
+  test("Career enforces 3V->6V->9V tier & Special Edition unlocks, idempotent finale retries, 20 cars, original UI branding, and 7 rooms + Protocol v12", () => {
     expect(PROTOCOL_VERSION).toBe(12);
     expect(PLAYABLE_TRACKS.length).toBe(7);
-    expect(RACING_CAR_ASSETS.length).toBe(12);
+    expect(RACING_CAR_ASSETS.length).toBe(20);
+    // Verify player-facing UI HTML contains zero trademarked GrooveRider / "Slot car thunder" strings
+    const indexHtml = readFileSync(join(import.meta.dir, "..", "index.html"), "utf8");
+    expect(indexHtml.toLowerCase()).not.toContain("grooverider");
+    expect(indexHtml.toLowerCase()).not.toContain("slot car thunder");
     for (const track of PLAYABLE_TRACKS) {
       expect(isPlayableTrackId(track.id)).toBe(true);
       expect(trackById(track.id).id).toBe(track.id);
@@ -834,23 +896,30 @@ describe("GrooveRider PS2 mechanics & blackout safety", () => {
     expect(resumed.scores["You"]).toBe(10);
     expect(isChampionshipFinished(resumed)).toBe(false);
 
-    // Complete rounds 1 and 2 -> Retry Round works even on the final round!
-    expect(recordCupRoundResult(resumed, "race-r1", { You: 6, Bot: 10 })).toBe(true);
+    // Complete rounds 1 and 2 -> Retry Round works even on the final round AND never duplicates career cup wins!
+    expect(recordCupRoundResult(resumed, "race-r1", { You: 10, Bot: 6 })).toBe(true);
     resumed.round = 2;
     resumed.roundFinished = false;
-    expect(recordCupRoundResult(resumed, "race-r2", { You: 4, Bot: 10 })).toBe(true);
+    expect(recordCupRoundResult(resumed, "race-r2", { You: 10, Bot: 4 })).toBe(true);
     expect(isChampionshipFinished(resumed)).toBe(true);
+    const firstWin = recordTierVictory(storage, "3v", resumed.cupInstanceId);
+    expect(firstWin.newlyUnlocked).toBe(true);
+    expect(firstWin.progress.totalWins).toBe(1);
     expect(undoCupCurrentRound(resumed)).toBe(true);
     expect(resumed.retriesLeft).toBe(2);
-    expect(resumed.scores["You"]).toBe(16);
+    expect(resumed.scores["You"]).toBe(20);
     expect(isChampionshipFinished(resumed)).toBe(false);
+    // Re-winning the retried finale on the SAME cup instance MUST stay totalWins === 1!
+    expect(recordCupRoundResult(resumed, "race-r2-retry", { You: 10, Bot: 6 })).toBe(true);
+    const retryWin = recordTierVictory(storage, "3v", resumed.cupInstanceId);
+    expect(retryWin.newlyUnlocked).toBe(false);
+    expect(retryWin.progress.totalWins).toBe(1);
 
     clearActiveChampionship(storage);
     expect(readActiveChampionship(storage)).toBeNull();
 
-    // Winning 3V unlocks 6V tier and Interceptor 22
-    const win = recordTierVictory(storage, "3v");
-    expect(win.newlyUnlocked).toBe(true);
+    // Winning 3V unlocked 6V tier and Interceptor 22
+    const win = { progress: readCareer(storage) };
     expect(isTierUnlocked(win.progress, "6v")).toBe(true);
     expect(isTierUnlocked(win.progress, "9v")).toBe(false);
     expect(isCarUnlocked(win.progress, "r2-car-muscle-cop")).toBe(true);

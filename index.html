@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#091727">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23091727'/%3E%3Cpath d='M5 22L10 10h12l5 12H5z' fill='%23ff912b'/%3E%3Crect x='10' y='13' width='12' height='5' rx='1' fill='%2370e2e6'/%3E%3C/svg%3E">
   <meta name="description" content="Miniature cars. Full-size rivalry. 360° loops, helical corkscrews, open-abyss chasm jumps, and household slot-car combat in Slots Racing.">
-  <title>Slots Racing — GrooveRider Household Grand Prix</title>
+  <title>Slots Racing — Household Slot-Car Grand Prix</title>
 </head>
 <body data-phase="garage" data-boost="false" data-surge="false" data-risk="false" data-locked="false" data-zap-incoming="false" data-mood="golden">
   <main class="race-shell" aria-labelledby="race-title">
@@ -44,9 +44,9 @@
     </section>
 
     <section id="credits-panel" class="utility-panel" aria-labelledby="credits-title" tabindex="-1" hidden>
-      <p class="eyebrow">Inspired by GrooveRider PS2</p>
+      <p class="eyebrow">Household Slot-Car Arcade</p>
       <h2 id="credits-title">Credits &amp; assets</h2>
-      <p>All seven household circuits (Dining Loop, Bedroom, Kitchen, Living Room, Roof Garden, Workshop Bench, Dining Oval), twelve slot-car editions, stunt spline engine, and Web Audio synthesizer are built in this repository.</p>
+      <p>All seven household circuits (Dining Loop, Bedroom, Kitchen, Living Room, Roof Garden, Workshop Bench, Dining Oval), twenty slot-car editions, stunt spline engine, and Web Audio synthesizer are built in this repository.</p>
       <p>Full provenance: <code>docs/ASSET_MANIFEST.md</code>.</p>
       <p class="panel-hint">Select Credits again to close.</p>
     </section>
@@ -70,7 +70,7 @@
       <div class="circuit-heading">
         <span id="circuit-number" class="circuit-number" aria-hidden="true">01</span>
         <div>
-          <p id="circuit-eyebrow" class="eyebrow">GrooveRider Flagship</p>
+          <p id="circuit-eyebrow" class="eyebrow">Flagship Circuit</p>
           <h2 id="circuit-title">Dining<br> Loop GP<span>.</span></h2>
         </div>
       </div>
@@ -87,7 +87,7 @@
       <div class="quick-start">
         <div>
           <p class="eyebrow">Quick race &amp; championship</p>
-          <h2 id="setup-title">Slot car thunder.</h2>
+          <h2 id="setup-title">High-voltage slot racing.</h2>
           <div class="throttle-pills" role="group" aria-label="Throttle mode">
             <button id="mode-manual-btn" type="button" class="throttle-pill" aria-pressed="false">Manual Trigger (Pro)</button>
             <button id="mode-assist-btn" type="button" class="throttle-pill" aria-pressed="true">Auto-Assist</button>
@@ -137,7 +137,7 @@
     </section>
 
     <section id="garage-panel" class="garage" aria-labelledby="garage-title">
-      <div class="garage-heading"><div><p class="eyebrow">Your garage · 12 machines</p><h2 id="garage-title">Choose your slot car.</h2></div><p class="garage-hint">Scroll &amp; select <span aria-hidden="true">↘</span></p></div>
+      <div class="garage-heading"><div><p class="eyebrow">Your garage · 20 machines</p><h2 id="garage-title">Choose your slot car.</h2></div><p class="garage-hint">Scroll &amp; select <span aria-hidden="true">↘</span></p></div>
       <fieldset class="car-grid" id="car-grid" aria-label="Car body"></fieldset>
     </section>
 
@@ -154,7 +154,7 @@
         <div id="asset-status" class="asset-status" role="status"><span>Loading household circuits and slot cars…</span><button id="asset-retry" type="button" hidden>Retry loading</button></div>
         <div id="webgl-error" class="webgl-error" role="alert" hidden><strong>WebGL2 is unavailable.</strong>This track requires a browser and graphics driver with WebGL2 enabled.</div>
 
-        <!-- Iconic PS2 GrooveRider Floating Top-Left Position & Lap Strip -->
+        <!-- Floating Arcade Top-Left Position & Lap Strip -->
         <aside class="race-data" aria-label="Race status">
           <div class="pos-hero"><strong id="position-value">1ST</strong><span id="voltage-badge" class="voltage-badge">6V</span></div>
           <div class="lap-strip">
@@ -185,7 +185,7 @@
         <aside class="track-map" aria-label="Circuit map">
           <p id="minimap-title" class="eyebrow">Dining Loop GP</p>
           <canvas id="minimap" width="220" height="148" aria-label="Circuit map with racer positions"></canvas>
-          <span id="minimap-caption" class="map-caption">GrooveRider / 01</span>
+          <span id="minimap-caption" class="map-caption">Flagship / 01</span>
         </aside>
 
         <!-- Minimal floating status alerts (bottom-left: gaps, slipstream, warnings — no duplicate Volt bar!) -->
@@ -217,7 +217,7 @@
         <p id="scene-caption" class="scene-caption" aria-hidden="true"><span>DINING LOOP GP</span>360° chandelier loop &amp; tabletop open chasm.</p>
       </div>
 
-      <!-- Sculpted PS2 GrooveRider Curved SVG Tachometer + Gold Volt Arc & Arcade Action Pod -->
+      <!-- Sculpted Arcade Curved SVG Tachometer + Gold Volt Arc & Action Pod -->
       <aside class="driving-data" aria-label="Driving telemetry">
         <div id="speed-dial" class="speed-dial">
           <svg class="tacho-svg" viewBox="0 0 220 132" aria-hidden="true">

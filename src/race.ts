@@ -1515,6 +1515,15 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
     && motion.crashRecoveryTicksRemaining === 0 && stuntAt(race.track, nextProgress, "gap") !== null;
   const finalGapAirTicks = inGapNext ? Math.max(1, motion.gapAirTicks) : 0;
   const finalGapLaunchSpeed = inGapNext ? (motion.gapLaunchSpeed > 0 ? motion.gapLaunchSpeed : Math.max(motion.speed, 1)) : 0;
+  let nextRespawnProgress = respawnProgress;
+  if (race.configuration.rules !== undefined && motion.crashedThisTick) {
+    const rawRespawn = modulo(car.progress + forwardTravel, race.track.length);
+    const crashStunt = stuntAt(race.track, rawRespawn);
+    // Never respawn upside-down at a loop apex or mid-air over an open chasm: snap upright cleanly before stunt entry!
+    nextRespawnProgress = crashStunt !== null
+      ? modulo(crashStunt.stunt.fromProgress - 3, race.track.length)
+      : rawRespawn;
+  }
   return {
     ...car,
     progress: nextProgress,
@@ -1523,8 +1532,7 @@ function commitCar(race: RaceState, motion: CarProposal, events: RaceEvent[]): C
     laneTransition: result === "racing" ? motion.transition : null,
     ordinaryContact: result === "racing" ? motion.contact : null,
     nextCheckpointIndex, completedLaps, finishedAtSeconds, result,
-    respawnProgress: race.configuration.rules !== undefined && motion.crashedThisTick
-      ? modulo(car.progress + forwardTravel, race.track.length) : respawnProgress,
+    respawnProgress: nextRespawnProgress,
     ...(race.configuration.rules === undefined ? {} : {
       shieldCharges: motion.shieldCharges, mineCharges: motion.mineCharges,
       travelled: (car.travelled ?? 0) + forwardTravel,

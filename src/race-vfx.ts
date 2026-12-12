@@ -3,6 +3,7 @@ import { PROVISIONAL_PRESENTATION, sampleTrackPose, type TrackPose } from "./pre
 import type { CarState, Track } from "./race";
 import type { VisualEffect } from "./feedback";
 import { stripsForTrack, type TrackStripKind } from "./track-strips";
+import { stuntAt } from "./track-stunts";
 import { placeOnSurface, surfaceOffset } from "./track-view";
 
 const TRAIL_SEGMENTS = 18;
@@ -68,8 +69,8 @@ class RibbonTrail {
     this.activeAlpha = THREE.MathUtils.lerp(this.activeAlpha, targetAlpha, 1 - Math.exp(-14 * dt));
     if (visible) this.colorUniform.lerp(new THREE.Color(colorHex), 1 - Math.exp(-16 * dt));
 
-    if (this.history.length > 0 && this.history[0]!.distanceToSquared(point) > 36) {
-      // Teleport / respawn / seam jump: clear old vertices cleanly
+    if (this.history.length > 0 && this.history[0]!.distanceToSquared(point) > 3.24) {
+      // Teleport / respawn / sharp loop chord jump: clear old vertices so straight chords NEVER slice across loops!
       this.history.length = 0;
       this.sideVec.length = 0;
     }
@@ -251,7 +252,7 @@ export function createRaceVfx(scene: THREE.Scene) {
   }
 
   return {
-    car(car: THREE.Group, state: CarState, seconds: number, reduced: boolean, braking = false) {
+    car(car: THREE.Group, state: CarState, seconds: number, reduced: boolean, braking = false, stuntKind?: string) {
       let pair = trails.get(state.id);
       if (pair === undefined) {
         pair = { left: new RibbonTrail(scene), right: new RibbonTrail(scene) };
@@ -270,15 +271,19 @@ export function createRaceVfx(scene: THREE.Scene) {
       const laneSnapping = !airborne && state.laneTransition !== null;
       const jumpHeight = airborne ? Math.sin(Math.min(1, Math.max(0, 1 - (state.jumpTicks ?? 0) / 17)) * Math.PI) * 1.38 : 0;
 
-      // Update twin 3D light-streak ribbons from rear taillights/wingtips
-      const showTrails = !reduced && active && (boosting || slingshotting || apexSurging || barging || airborne || state.speed > state.profile.topSpeedPerSecond * 1.03);
+      // Update twin 3D light-streak ribbons from rear taillights/wingtips.
+      // Suppress ribbons inside 360° loops and chasm gaps so straight chords never slice loop centers or tabletops!
+      const suppressRibbon = stuntKind === "loop" || stuntKind === "gap" || (state.gapAirTicks ?? 0) > 0;
+      const showTrails = !reduced && active && !suppressRibbon && (boosting || slingshotting || apexSurging || barging || airborne || state.speed > state.profile.topSpeedPerSecond * 1.03);
       const trailColor = laneLocked ? 0xb77dff : barging ? 0xffd166 : boosting ? 0x52dcff : slingshotting ? 0x4df5c8 : apexSurging ? 0xffbf47 : airborne ? 0x8beeff : 0xff7b42;
       right.set(1, 0, 0).applyQuaternion(car.quaternion);
       const halfLen = (car.userData.halfLen as number | undefined) ?? 1.18;
-      point.set(-0.44, 0.28 + jumpHeight, -halfLen * 0.96).applyQuaternion(car.quaternion).add(car.position);
-      pair.left.push(point, right, showTrails, trailColor, seconds);
-      point.set(0.44, 0.28 + jumpHeight, -halfLen * 0.96).applyQuaternion(car.quaternion).add(car.position);
-      pair.right.push(point, right, showTrails, trailColor, seconds);
+      if (seconds > 0) {
+        point.set(-0.44, 0.28 + jumpHeight, -halfLen * 0.96).applyQuaternion(car.quaternion).add(car.position);
+        pair.left.push(point, right, showTrails, trailColor, seconds);
+        point.set(0.44, 0.28 + jumpHeight, -halfLen * 0.96).applyQuaternion(car.quaternion).add(car.position);
+        pair.right.push(point, right, showTrails, trailColor, seconds);
+      }
 
       if (reduced || !active) {
         car.userData.exhaustCarry = 0;
@@ -347,7 +352,7 @@ export function createRaceVfx(scene: THREE.Scene) {
       localCar: CarState | undefined,
       cars: readonly CarState[],
       meshes: ReadonlyMap<string, THREE.Group>,
-      trackLength: number,
+      track: Track,
       elapsedSeconds: number,
       reduced: boolean,
     ) {
@@ -355,6 +360,13 @@ export function createRaceVfx(scene: THREE.Scene) {
         for (const item of slipstreamLines) item.line.visible = false;
         return;
       }
+      // Suppress straight world-space slipstream wind chords inside 360° loops/corkscrews so lines never cut across loop interiors!
+      const localStunt = stuntAt(track, localCar.progress);
+      if (localStunt?.stunt.kind === "loop" || localStunt?.stunt.kind === "corkscrew") {
+        for (const item of slipstreamLines) item.line.visible = false;
+        return;
+      }
+      const trackLength = track.length;
       // Find the nearest leading car ahead in the same lane
       let leadCar: CarState | undefined;
       let bestGap = Infinity;
@@ -362,6 +374,11 @@ export function createRaceVfx(scene: THREE.Scene) {
         if (other.id === localCar.id || other.lane !== localCar.lane || other.result !== "racing" || other.ghost || other.crashRecoveryTicksRemaining > 0) continue;
         const gap = ((other.progress - localCar.progress) % trackLength + trackLength) % trackLength;
         if (gap > 1.5 && gap <= 10 && gap < bestGap) { bestGap = gap; leadCar = other; }
+      }
+      const leadStunt = leadCar !== undefined ? stuntAt(track, leadCar.progress) : null;
+      if (leadStunt?.stunt.kind === "loop" || leadStunt?.stunt.kind === "corkscrew") {
+        for (const item of slipstreamLines) item.line.visible = false;
+        return;
       }
       const trailMesh = meshes.get(localCar.id);
       const leadMesh = leadCar === undefined ? undefined : meshes.get(leadCar.id);

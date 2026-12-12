@@ -1,6 +1,7 @@
 import * as THREE from "three";
 
 import { PROVISIONAL_PRESENTATION, sampleTrackPose, type TrackPose } from "./presentation";
+import { TRACK_SURFACES } from "./stunt-tracks";
 import type { HazardState, LaneIndex, Track } from "./race";
 import { stuntsForTrack } from "./track-stunts";
 
@@ -358,15 +359,16 @@ function addStuntHardware(group: THREE.Group, track: Track): void {
   });
 
   const trackSpan = (OUTER_LANE - INNER_LANE) * PROVISIONAL_PRESENTATION.laneSpacing;
-  const archRadius = trackSpan * 0.54;
+  const archRadius = trackSpan * 0.64;
 
   for (const stunt of stunts) {
     if (stunt.kind === "loop" || stunt.kind === "corkscrew") {
-      // Sleek curved open tubular neon arches — NEVER obscure the cars soaring upside-down!
+      // Crisp upright entry & exit neon portal arches ONLY — never hang inverted arches inside loops/corkscrews!
       const glowMat = stunt.kind === "corkscrew" ? corkGlowMat : loopGlowMat;
-      for (const frac of [0.08, 0.5, 0.92]) {
+      for (const frac of [0.04, 0.96]) {
         const p = stunt.fromProgress + (stunt.toProgress - stunt.fromProgress) * frac;
         const pose = sampleTrackPose(track, p, 1.5);
+        if (pose.frame !== undefined && pose.frame.up[1] < 0.35) continue;
         const gate = new THREE.Group();
         const neonRing = new THREE.Mesh(new THREE.TorusGeometry(archRadius, 0.085, 8, 28, Math.PI), glowMat);
         neonRing.position.y = 0.2;
@@ -542,10 +544,18 @@ function barrierRuns(track: Track, side: "inner" | "outer"): Run[] {
   return runs;
 }
 
-/** Pylons carry the raised Track back down to the bench, including under the flyover. */
-function addPylons(group: THREE.Group, track: Track): void {
+export interface PylonPlacement {
+  readonly x: number;
+  readonly z: number;
+  readonly baseY: number;
+  readonly topY: number;
+}
+
+/** Computes furniture-aware pylon placements: never pierces tabletops, counters, sofas, beds, or brick terraces. */
+export function computePylonPlacements(track: Track): PylonPlacement[] {
   const count = Math.round(track.length / TRACK_VIEW.pylonProgressSpacing);
-  const tops: THREE.Vector3[] = [];
+  const surfaces = TRACK_SURFACES[track.id] ?? [];
+  const placements: PylonPlacement[] = [];
   for (let index = 0; index < count; index += 1) {
     const progress = index / count * track.length;
     const center = sampleTrackPose(track, progress, 1.5);
@@ -553,26 +563,51 @@ function addPylons(group: THREE.Group, track: Track): void {
     if (center.frame !== undefined && center.frame.up[1] < 0.55) continue;
     for (const lane of [INNER_LANE + 0.35, OUTER_LANE - 0.35]) {
       const top = surfacePoint(track, progress, lane, -TRACK_VIEW.roadThickness);
-      if (top.y >= TRACK_VIEW.pylonMinimumHeight) tops.push(top);
+      if (top.y < TRACK_VIEW.pylonMinimumHeight) continue;
+      let baseY = 0;
+      let supportedByFurniture = false;
+      for (const box of surfaces) {
+        if (
+          top.x >= box.minX - 0.35 && top.x <= box.maxX + 0.35
+          && top.z >= box.minZ - 0.35 && top.z <= box.maxZ + 0.35
+        ) {
+          if (top.y <= box.topY + 1.25) {
+            supportedByFurniture = true;
+            break;
+          }
+          if (box.topY > baseY) baseY = box.topY;
+        }
+      }
+      if (supportedByFurniture) continue;
+      if (top.y - baseY >= TRACK_VIEW.pylonMinimumHeight) {
+        placements.push({ x: top.x, z: top.z, baseY, topY: top.y });
+      }
     }
   }
-  if (tops.length === 0) return;
+  return placements;
+}
+
+/** Pylons carry the raised Track cleanly down to the floor or furniture surface without ever piercing furniture. */
+function addPylons(group: THREE.Group, track: Track): void {
+  const placements = computePylonPlacements(track);
+  if (placements.length === 0) return;
 
   const posts = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(TRACK_VIEW.pylonRadius * 0.72, TRACK_VIEW.pylonRadius, 1, 8),
     new THREE.MeshStandardMaterial({ color: COLORS.pylon, roughness: 0.55, metalness: 0.15 }),
-    tops.length,
+    placements.length,
   );
   const feet = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(TRACK_VIEW.pylonRadius * 1.7, TRACK_VIEW.pylonRadius * 1.9, 0.12, 8),
     new THREE.MeshStandardMaterial({ color: COLORS.pylonFoot, roughness: 0.75 }),
-    tops.length,
+    placements.length,
   );
   const matrix = new THREE.Matrix4();
-  for (const [index, top] of tops.entries()) {
-    matrix.makeScale(1, top.y, 1).setPosition(top.x, top.y / 2, top.z);
+  for (const [index, p] of placements.entries()) {
+    const height = Math.max(0.05, p.topY - p.baseY);
+    matrix.makeScale(1, height, 1).setPosition(p.x, p.baseY + height / 2, p.z);
     posts.setMatrixAt(index, matrix);
-    matrix.makeScale(1, 1, 1).setPosition(top.x, 0.06, top.z);
+    matrix.makeScale(1, 1, 1).setPosition(p.x, p.baseY + 0.06, p.z);
     feet.setMatrixAt(index, matrix);
   }
   for (const instanced of [posts, feet]) {

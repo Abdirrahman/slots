@@ -206,9 +206,9 @@ function buildStuntFrames(
         rawBank[i] = 0;
         rawKind[i] = "loop";
       } else {
-        // Wide, un-pinched 360° Helical Barrel-Roll Corkscrew (56u span, radius > track half-width!):
-        // Smooth C2 roll over a generous arch so every driven lane 0..3 stays strictly forward & legible!
-        const phi = smootherstep(t) * Math.PI * 2;
+        // Wide, un-pinched 360° Helical Barrel-Roll Corkscrew (54u span, radius > track half-width!):
+        // Blended linear + C2 roll keeps twist rate graceful with zero center pinch so lanes 0..3 stay smooth!
+        const phi = (0.65 * t + 0.35 * smootherstep(t)) * Math.PI * 2;
         const sinPi = Math.sin(t * Math.PI);
         const env = sinPi * sinPi;
         const along = chordAlong * t;

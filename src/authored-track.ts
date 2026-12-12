@@ -161,7 +161,7 @@ export const PLAYABLE_TRACKS: readonly PlayableTrackMeta[] = Object.freeze([
     id: "dining-loop-gp",
     number: "01",
     name: "Dining Loop GP",
-    eyebrow: "GrooveRider Flagship",
+    eyebrow: "Flagship Circuit",
     subtitle: "360° chandelier loop, walnut tabletop & serving-cart open chasm.",
     meta: Object.freeze(["360° Loop", "Table Abyss", "50° Bowl"] as const),
     track: DINING_LOOP_TRACK,

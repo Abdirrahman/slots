@@ -906,7 +906,7 @@ function receiveSnapshot(message: ServerSnapshotMessage): void {
         if (isChampionshipFinished(activeCup)) {
           const board = championshipStandings(activeCup);
           if (board[0]?.name === "You") {
-            const reward = recordTierVictory(localStorage, activeCup.tier.id);
+            const reward = recordTierVictory(localStorage, activeCup.tier.id, activeCup.cupInstanceId);
             writeLocal("slots:dining-cup-winner", "1");
             unlockBanner.textContent = `🏆 ${activeCup.tier.name.toUpperCase()} CHAMPION! ${reward.rewardTitle}`;
             unlockBanner.hidden = false;
@@ -1296,6 +1296,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         stage.vfx.fireZapBolt(bolt.fromId, bolt.toId, reducedMotion.matches);
       }
 
+      const isPaused = pair.current.state.paused === true;
+      const simDt = isPaused ? 0 : frameSeconds;
       const followTargetId = selectCameraCarId(race.cars, pair.current.localPlayerId);
       for (let index = 0; index < race.cars.length; index += 1) {
         const carState = race.cars[index]!;
@@ -1330,17 +1332,17 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
               car,
               pose,
               carState.crashRecoveryTicksRemaining,
-              frameSeconds,
+              simDt,
               reducedMotion.matches,
             );
             wrecking = !wreckRes.reentering;
-            if (wreckRes.justBounced) {
+            if (!isPaused && wreckRes.justBounced) {
               stage.vfx.wreckSparks(car.position, true, reducedMotion.matches);
               if (carState.id === pair.current.localPlayerId) {
                 if (!document.hidden) raceAudio.playWreckBounce();
                 cameraImpulse = Math.max(cameraImpulse, 0.34);
               }
-            } else if (wrecking && !reducedMotion.matches && Math.random() < frameSeconds * 16) {
+            } else if (!isPaused && wrecking && !reducedMotion.matches && Math.random() < simDt * 16) {
               stage.vfx.wreckSparks(car.position, false, false);
             }
             if (wreckRes.reentering && carState.crashRecoveryTicksRemaining === 8 && carState.id === pair.current.localPlayerId && !document.hidden) {
@@ -1391,8 +1393,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
             chasmFrac,
             showPlayerBeacon: cameraRig.isStuntCameraActive() && carState.id === pair.current.localPlayerId,
           });
-          stage.vfx.car(car, carState, frameSeconds, reducedMotion.matches, braking);
-          if (!reducedMotion.matches && !wrecking) spinWheels(car, carState.speed, frameSeconds);
+          stage.vfx.car(car, carState, simDt, reducedMotion.matches, braking, pose.stuntKind);
+          if (!reducedMotion.matches && !wrecking && !isPaused) spinWheels(car, carState.speed, simDt);
         }
       }
       for (const [id, car] of stage.cars) {
@@ -1403,10 +1405,10 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
         stage.wrecks.clear(id);
       }
       stage.vfx.pruneCars(activeIds);
-      stage.vfx.updateZapBolts(stage.cars, frameSeconds, cinematicSeconds);
+      stage.vfx.updateZapBolts(stage.cars, simDt, cinematicSeconds);
 
       const localCarState = race.cars.find((candidate) => candidate.id === pair.current.localPlayerId);
-      stage.vfx.slipstream(localCarState, race.cars, stage.cars, race.track.length, cinematicSeconds, reducedMotion.matches);
+      stage.vfx.slipstream(localCarState, race.cars, stage.cars, race.track, cinematicSeconds, reducedMotion.matches);
       if (localCarState !== undefined && pair.current.state.phase === "racing" && localCarState.result === "racing" && localCarState.crashRecoveryTicksRemaining === 0) {
         const enteredStunt = stuntAt(race.track, localCarState.progress);
         const curStuntId = enteredStunt?.stunt.id ?? null;
@@ -1517,8 +1519,7 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
           reducedMotion: reducedMotion.matches,
         });
 
-        // Progressive Burnout/GrooveRider peripheral speed lines (suppressed during fixed broadside stunt panoramas!)
-        const isPaused = pair.current.state.paused === true;
+        // Progressive peripheral speed lines (suppressed during pause & fixed broadside loop panoramas!)
         const lineIntensity = isPaused || isResults || pair.current.state.phase !== "racing"
           || followedCar?.crashRecoveryTicksRemaining || cameraRig.isStuntCameraActive()
           ? 0
@@ -1558,7 +1559,8 @@ async function startPresentation(context: WebGL2RenderingContext): Promise<void>
       raceAudio.updateEngine(0, 1, false, false, false, false);
     }
 
-    stage.vfx.update(frameSeconds);
+    const vfxPaused = snapshots?.current.state.paused === true;
+    stage.vfx.update(vfxPaused ? 0 : frameSeconds);
     if (raceCallout.textContent && calloutUntil > 0 && frameAt > calloutUntil) {
       raceCallout.textContent = ""; calloutUntil = 0;
     }

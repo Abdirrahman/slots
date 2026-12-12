@@ -35,11 +35,35 @@ interface OccludedMatState {
 }
 
 /**
- * GrooveRider PS2 dynamic camera rig + automatic line-of-sight occlusion fader:
- * - Pre-blends 14 progress units ahead of 360° loops & helical corkscrews so the player's car
- *   stays dead-center in frame across inverted apexes (zero lost car, zero ceiling-heavy crops!).
- * - Dynamically tracks off-rail tumbling wrecks before sweeping back onto the slot for drop-in!
- * - Fades any room wall/furniture/poster intersecting the camera-to-car sightline.
+ * Computes an unobstructed driving-surface-side rear-3/4 camera pose for 360° helical corkscrews:
+ * stays strictly on the +frame.up side of the twisting ribbon so the track underside NEVER blocks the car!
+ */
+export function computeCorkscrewCameraPose(
+  pose: TrackPose,
+  focusTarget: THREE.Vector3,
+): { readonly position: THREE.Vector3; readonly lookAt: THREE.Vector3; readonly up: THREE.Vector3 } {
+  const f = pose.frame;
+  const surfFwd = f !== undefined
+    ? new THREE.Vector3(...f.forward).normalize()
+    : new THREE.Vector3(Math.sin(pose.heading), 0, Math.cos(pose.heading));
+  const surfUp = f !== undefined
+    ? new THREE.Vector3(...f.up).normalize()
+    : new THREE.Vector3(0, 1, 0);
+  const position = focusTarget.clone()
+    .addScaledVector(surfFwd, -4.4)
+    .addScaledVector(surfUp, 2.15);
+  const lookAt = focusTarget.clone()
+    .addScaledVector(surfFwd, 7.6)
+    .addScaledVector(surfUp, 0.45);
+  return { position, lookAt, up: surfUp };
+}
+
+/**
+ * Dynamic arcade camera rig + automatic line-of-sight occlusion fader:
+ * - Pre-blends ahead of 360° loops (broadside panorama) and helical corkscrews (unobstructed surface-side chase).
+ * - Elevates to a high 3/4 open-abyss angle over chasm jumps so ramps clear the lower frustum.
+ * - Dynamically tracks off-rail tumbling wrecks with >= 6.5u lens clearance before sweeping back onto the slot.
+ * - Fades any room wall/furniture/gantry intersecting the camera-to-car sightline.
  */
 export class RaceCameraRig {
   private cameraPose: CameraPose | null = null;
@@ -47,6 +71,8 @@ export class RaceCameraRig {
   private smoothBoostPullback = 0;
   private victoryOrbitSeconds = 0;
   private stuntBlend = 0;
+  private activeStuntCamKind: "loop" | "corkscrew" | null = null;
+  private smoothGapBlend = 0;
   private readonly raycaster = new THREE.Raycaster();
   private readonly rayDir = new THREE.Vector3();
   private readonly occluded = new Map<THREE.Mesh, OccludedMatState>();
@@ -57,12 +83,14 @@ export class RaceCameraRig {
     this.smoothBankRoll = 0;
     this.smoothBoostPullback = 0;
     this.stuntBlend = 0;
+    this.activeStuntCamKind = null;
+    this.smoothGapBlend = 0;
     this.restoreOccluded();
   }
 
-  /** True while the broadside loop / corkscrew panorama camera is blended in. */
+  /** True while the broadside 360° vertical loop panorama camera is blended in. */
   isStuntCameraActive(): boolean {
-    return this.stuntBlend > 0.22;
+    return this.stuntBlend > 0.22 && this.activeStuntCamKind === "loop";
   }
 
   /** Hero garage showcase camera angled cleanly away from start gantry, lifting the car above the garage cards! */
@@ -129,23 +157,26 @@ export class RaceCameraRig {
     this.victoryOrbitSeconds = 0;
     this.cameraPose = chaseCameraPose(followedPose, this.cameraPose, frameSeconds, cameraImpulse, reducedMotion);
 
-    // Check if inside OR approaching within 14u of a 360° vertical loop or helical corkscrew!
+    // Check if inside OR approaching a 360° vertical loop (24u lead) or helical corkscrew (8u lead)!
     const activeStuntKind = followedPose.stuntKind;
     const inInvertedStunt = activeStuntKind === "loop" || activeStuntKind === "corkscrew";
-    let approachingLoop = false;
-    if (!inInvertedStunt && followedCar !== undefined) {
+    let approachingStunt: "loop" | "corkscrew" | null = inInvertedStunt ? activeStuntKind : null;
+    if (approachingStunt === null && followedCar !== undefined) {
       for (const s of stuntsForTrack(track)) {
         if (s.kind !== "loop" && s.kind !== "corkscrew") continue;
         const dist = ((s.fromProgress - followedCar.progress) % track.length + track.length) % track.length;
-        if (dist > 0 && dist < 24) { approachingLoop = true; break; }
+        const lead = s.kind === "loop" ? 24 : 8;
+        if (dist > 0 && dist < lead) { approachingStunt = s.kind; break; }
       }
     }
-    const wantStuntCam = (inInvertedStunt || approachingLoop) && cameraMode !== 2 && followedPose.frame !== undefined;
+    const wantStuntCam = approachingStunt !== null && cameraMode !== 2 && followedPose.frame !== undefined;
+    if (approachingStunt !== null) this.activeStuntCamKind = approachingStunt;
     this.stuntBlend = THREE.MathUtils.lerp(
       this.stuntBlend,
       wantStuntCam ? 1 : 0,
       reducedMotion ? 1 : 1 - Math.exp(-(wantStuntCam ? 10.5 : 5.5) * frameSeconds),
     );
+    if (this.stuntBlend <= 0.04) this.activeStuntCamKind = null;
 
     // Continuous GrooveRider speed FOV: 58° rest -> 72° cruise -> 84° Boost/Loop!
     const dynamicCruiseFov = reducedMotion ? 58 : THREE.MathUtils.clamp(58 + topRatio * 14, 58, 74);
@@ -205,29 +236,21 @@ export class RaceCameraRig {
       return;
     }
 
-    // 2) Unobstructed 360° Vertical Loop Broadside Panorama & 360° Helical Corkscrew World-Right Camera!
-    // Never swings behind the loop wall or underneath the rolling corkscrew ribbon!
+    // 2) Unobstructed 360° Vertical Loop Broadside Panorama & Driving-Surface-Side 360° Corkscrew Barrel-Roll Chase!
     if (this.stuntBlend > 0.04 && cameraMode !== 2 && followedPose.frame !== undefined) {
       const left = new THREE.Vector3(...followedPose.frame.left);
-      const fwd = new THREE.Vector3(...followedPose.frame.forward);
-      const horizFwd = new THREE.Vector3(fwd.x, 0, fwd.z);
-      if (horizFwd.lengthSq() < 0.01) horizFwd.set(Math.sin(followedPose.heading), 0, Math.cos(followedPose.heading));
-      horizFwd.normalize();
-
       const stuntPos = new THREE.Vector3();
-      if (activeStuntKind === "corkscrew") {
-        // Unobstructed broadside open-interior panorama of the wide 54u 360° Helical Corkscrew!
-        // Never hovers above an inverted ribbon looking through the track underside!
-        const worldSide = new THREE.Vector3(horizFwd.z, 0, -horizFwd.x).normalize();
-        const toCenter = -focusTarget.x * worldSide.x - focusTarget.z * worldSide.z;
-        const sideSign = toCenter >= 0 ? 1 : -1;
-        stuntPos.set(
-          focusTarget.x + worldSide.x * sideSign * 16.2 + horizFwd.x * 2.2,
-          THREE.MathUtils.clamp(focusTarget.y * 0.42 + 4.2, 4.2, 10.6),
-          focusTarget.z + worldSide.z * sideSign * 16.2 + horizFwd.z * 2.2,
-        );
+      const stuntLook = new THREE.Vector3();
+      const targetCamUp = new THREE.Vector3(0, 1, 0);
+
+      if (this.activeStuntCamKind === "corkscrew") {
+        // Driving-surface-side (+frame.up) rear-3/4 chase: 0 occluded frames — all 4 lanes & player stay crystal clear!
+        const cork = computeCorkscrewCameraPose(followedPose, focusTarget);
+        stuntPos.copy(cork.position);
+        stuntLook.copy(cork.lookAt);
+        targetCamUp.lerp(cork.up, this.stuntBlend).normalize();
       } else {
-        // Broadside perpendicular loop panorama out in open room space — frames the FULL 360° neon ring & inverted cars!
+        // Broadside perpendicular loop panorama out in open room space — frames the FULL 360° non-intersecting loop!
         const loopSide = new THREE.Vector3(left.x, 0, left.z);
         if (loopSide.lengthSq() < 0.01) loopSide.set(0, 0, 1);
         loopSide.normalize();
@@ -238,8 +261,8 @@ export class RaceCameraRig {
           THREE.MathUtils.clamp(focusTarget.y * 0.45 + 5.0, 4.8, 11.4),
           focusTarget.z + loopSide.z * sideSign * 17.5,
         );
+        stuntLook.set(focusTarget.x, focusTarget.y + 0.35, focusTarget.z);
       }
-      const stuntLook = new THREE.Vector3(focusTarget.x, focusTarget.y + 0.35, focusTarget.z);
 
       // Compute standard chase pose to smoothly cross-blend via stuntBlend!
       const stdPos = new THREE.Vector3(
@@ -251,8 +274,8 @@ export class RaceCameraRig {
       const finalPos = stdPos.lerp(stuntPos, this.stuntBlend);
       const finalLook = stdLook.lerp(stuntLook, this.stuntBlend);
 
-      camera.up.set(0, 1, 0);
-      camera.position.lerp(finalPos, reducedMotion ? 1 : 1 - Math.exp(-12 * frameSeconds));
+      camera.up.copy(targetCamUp);
+      camera.position.lerp(finalPos, reducedMotion ? 1 : 1 - Math.exp(-13 * frameSeconds));
       camera.lookAt(finalLook);
       this.updateOcclusion(scene, camera.position, focusTarget);
       return;
@@ -263,21 +286,41 @@ export class RaceCameraRig {
     this.smoothBankRoll = THREE.MathUtils.lerp(this.smoothBankRoll, targetBank, 1 - Math.exp(-6 * frameSeconds));
     camera.up.set(Math.sin(this.smoothBankRoll), Math.cos(this.smoothBankRoll), 0);
 
-    const inGap = activeStuntKind === "gap" || (followedCar?.gapAirTicks ?? 0) > 0;
-    const gapCamBoost = inGap ? 1.15 : 0;
+    let nearGap = activeStuntKind === "gap" || (followedCar?.gapAirTicks ?? 0) > 0;
+    if (!nearGap && followedCar !== undefined) {
+      for (const s of stuntsForTrack(track)) {
+        if (s.kind !== "gap") continue;
+        const dist = ((s.fromProgress - followedCar.progress) % track.length + track.length) % track.length;
+        if (dist > 0 && dist < 5) { nearGap = true; break; }
+      }
+    }
+    this.smoothGapBlend = THREE.MathUtils.lerp(
+      this.smoothGapBlend,
+      nearGap ? 1 : 0,
+      reducedMotion ? 1 : 1 - Math.exp(-(nearGap ? 11 : 6) * frameSeconds),
+    );
 
     if (cameraMode === 0) {
-      // Mode 0 (DEFAULT): Punchy low GrooveRider PS2 Arcade Hero Chase cam!
+      // Mode 0 (DEFAULT): Punchy low Arcade Hero Chase; elevates into high 3/4 open-abyss view over chasm jumps!
       const fwdX = Math.sin(followedPose.heading);
       const fwdZ = Math.cos(followedPose.heading);
-      const dist = 3.9 + this.smoothBoostPullback * 0.7 + gapCamBoost * 1.1;
+      const rightX = Math.cos(followedPose.heading);
+      const rightZ = -Math.sin(followedPose.heading);
+      const toInterior = -followedPose.x * rightX - followedPose.z * rightZ;
+      const chasmSideSign = toInterior >= 0 ? 1 : -1;
+      const dist = THREE.MathUtils.lerp(3.9 + this.smoothBoostPullback * 0.7, 3.05, this.smoothGapBlend);
+      const height = THREE.MathUtils.lerp(1.62, 3.25, this.smoothGapBlend);
+      const sideOffset = chasmSideSign * 2.75 * this.smoothGapBlend;
       const desiredPos = new THREE.Vector3(
-        followedPose.x - fwdX * dist + Math.sin(frameAt / 37) * shake,
-        followedPose.y + 1.62 + gapCamBoost * 0.95 + Math.sin(frameAt / 29) * shake,
-        followedPose.z - fwdZ * dist + Math.cos(frameAt / 41) * shake,
+        followedPose.x - fwdX * dist + rightX * sideOffset + Math.sin(frameAt / 37) * shake,
+        followedPose.y + height + Math.sin(frameAt / 29) * shake,
+        followedPose.z - fwdZ * dist + rightZ * sideOffset + Math.cos(frameAt / 41) * shake,
       );
-      camera.position.lerp(desiredPos, reducedMotion ? 1 : 1 - Math.exp(-13 * frameSeconds));
-      camera.lookAt(aheadPose.x, aheadPose.y + 0.58, aheadPose.z);
+      camera.position.lerp(desiredPos, reducedMotion ? 1 : 1 - Math.exp(-14 * frameSeconds));
+      const lookX = THREE.MathUtils.lerp(aheadPose.x, focusTarget.x + fwdX * 4.5, this.smoothGapBlend);
+      const lookY = THREE.MathUtils.lerp(aheadPose.y + 0.58, Math.min(aheadPose.y, focusTarget.y) - 0.45, this.smoothGapBlend);
+      const lookZ = THREE.MathUtils.lerp(aheadPose.z, focusTarget.z + fwdZ * 4.5, this.smoothGapBlend);
+      camera.lookAt(lookX, lookY, lookZ);
     } else if (cameraMode === 1) {
       // Mode 1: Ultra-low Bumper asphalt-skimming speed cam
       const fwdX = Math.sin(followedPose.heading);

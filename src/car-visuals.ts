@@ -11,6 +11,14 @@ export const CAR_LIVERY_COLORS: Readonly<Record<string, string>> = Object.freeze
   "toy-car-starter": "#e85646",
   "toy-car-offroad": "#3da864",
   "toy-car-family": "#f2c63b",
+  "class-taxi-84": "#f7be16",
+  "class-fire-chief": "#e63232",
+  "class-gulf-68": "#56bce8",
+  "class-drift-77": "#2fd6a6",
+  "class-rally-05": "#2e6ee6",
+  "class-viper-99": "#e63244",
+  "class-safari-04": "#e89b44",
+  "class-pace-01": "#d8ecff",
   "r2-car-muscle-cop": "#e2e8f0",
   "r2-car-prototype-chrome": "#7ae8ff",
   "r2-car-gt-neon": "#ff52d9",
@@ -33,6 +41,14 @@ export const CAR_SPEC_BARS: Readonly<Record<string, CarSpecBars>> = Object.freez
   "toy-car-starter": Object.freeze({ speed: 76, accel: 84, brakes: 90, agility: 82 }),
   "toy-car-offroad": Object.freeze({ speed: 92, accel: 74, brakes: 70, agility: 72 }),
   "toy-car-family": Object.freeze({ speed: 88, accel: 78, brakes: 76, agility: 74 }),
+  "class-taxi-84": Object.freeze({ speed: 86, accel: 80, brakes: 74, agility: 78 }),
+  "class-fire-chief": Object.freeze({ speed: 94, accel: 72, brakes: 68, agility: 70 }),
+  "class-gulf-68": Object.freeze({ speed: 90, accel: 92, brakes: 82, agility: 90 }),
+  "class-drift-77": Object.freeze({ speed: 78, accel: 90, brakes: 88, agility: 96 }),
+  "class-rally-05": Object.freeze({ speed: 82, accel: 86, brakes: 92, agility: 88 }),
+  "class-viper-99": Object.freeze({ speed: 98, accel: 68, brakes: 66, agility: 64 }),
+  "class-safari-04": Object.freeze({ speed: 84, accel: 86, brakes: 80, agility: 90 }),
+  "class-pace-01": Object.freeze({ speed: 88, accel: 84, brakes: 96, agility: 86 }),
   "r2-car-muscle-cop": Object.freeze({ speed: 98, accel: 70, brakes: 70, agility: 68 }),
   "r2-car-prototype-chrome": Object.freeze({ speed: 74, accel: 98, brakes: 84, agility: 98 }),
   "r2-car-gt-neon": Object.freeze({ speed: 90, accel: 82, brakes: 98, agility: 84 }),
@@ -384,14 +400,25 @@ export function buildEnhancedCar(asset: RacingCarAsset, source: THREE.Group): TH
   boostCore.visible = false;
   car.add(boostCore);
 
-  // Subtle floating arcade chevron above the player's car during wide broadside 360° loop/corkscrew panoramas!
-  const playerBeacon = new THREE.Mesh(
-    new THREE.ConeGeometry(0.32, 0.52, 4),
-    new THREE.MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.92 }),
-  );
+  // High-visibility floating arcade chevron + halo above the player's car during wide broadside 360° loop panoramas!
+  // Uses depthTest: false + renderOrder: 12 so your car NEVER hides behind an adjacent rival in packed 4-car loops!
+  const playerBeacon = new THREE.Group();
   playerBeacon.name = "player-beacon-effect";
-  playerBeacon.rotation.x = Math.PI;
-  playerBeacon.position.set(0, 1.85, 0);
+  const beaconCone = new THREE.Mesh(
+    new THREE.ConeGeometry(0.36, 0.56, 4),
+    new THREE.MeshBasicMaterial({ color: 0xffe45c, transparent: true, opacity: 0.96, depthTest: false, depthWrite: false }),
+  );
+  beaconCone.rotation.x = Math.PI;
+  beaconCone.renderOrder = 12;
+  const beaconRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.46, 0.055, 6, 18),
+    new THREE.MeshBasicMaterial({ color: 0x5eeeff, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false }),
+  );
+  beaconRing.rotation.x = Math.PI / 2;
+  beaconRing.position.y = 0.22;
+  beaconRing.renderOrder = 12;
+  playerBeacon.add(beaconCone, beaconRing);
+  playerBeacon.position.set(0, 2.05, 0);
   playerBeacon.visible = false;
   car.add(playerBeacon);
 
@@ -573,12 +600,12 @@ export function updateEnhancedCar(car: THREE.Group, state: CarState, opts: CarVi
     boostCore.scale.set(baseScale * 0.85, baseScale * pulse * 0.95, baseScale * 0.85);
   }
 
-  // Broadside loop/corkscrew player identification chevron so your car pops immediately from 17u away!
-  const playerBeacon = car.getObjectByName("player-beacon-effect") as THREE.Mesh | undefined;
+  // Broadside loop player identification chevron so your car pops immediately from 17u away!
+  const playerBeacon = car.getObjectByName("player-beacon-effect");
   if (playerBeacon !== undefined) {
     playerBeacon.visible = opts.showPlayerBeacon === true && !closeHidden;
     if (playerBeacon.visible) {
-      playerBeacon.position.y = 1.75 + jumpHeight + (opts.reducedMotion ? 0 : Math.sin(opts.elapsedSeconds * 8) * 0.16);
+      playerBeacon.position.y = 2.0 + jumpHeight + (opts.reducedMotion ? 0 : Math.sin(opts.elapsedSeconds * 8) * 0.16);
       playerBeacon.rotation.y = opts.elapsedSeconds * 3.2;
     }
   }
